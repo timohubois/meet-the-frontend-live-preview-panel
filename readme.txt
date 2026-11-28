@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: preview, live preview, block editor
 Requires at least: 6.9
 Tested up to: 7.1
-Stable tag: 1.4.0
+Stable tag: 1.4.1
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -62,7 +62,7 @@ Historical content and supported stored fields use your current theme and settin
 
 No. Use WordPress's normal **Save**, **Update** or **Publish** controls. Native autosaves continue independently, and previewing does not replace WordPress's recovery autosave. Closing the panel does not discard your edits, but the preview is not a backup or recovery tool.
 
-Live updates pause during native saving or Preview, then resume. If the panel offers **Try again**, you can also use **Update preview** in the toolbar. If the panel asks you to reload, it means reloading the WordPress editor page to restart live preview. In the classic editor, reload the editor page before saving again if native Preview saved additions, removals or reordering in a paginated ACF repeater.
+Live updates pause during native saving or Preview, then resume. If the panel offers **Try again**, you can also use **Update preview** in the toolbar. If the panel asks you to reload, it means reloading the WordPress editor page to restart live preview. In the classic editor, reload the editor page before saving again if native Preview saved additions, removals or reordering in a paginated ACF repeater. Copy any unsaved edits before reloading.
 
 = How do I adjust the preview? =
 
@@ -112,6 +112,11 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 8. Keep the preview in a separate Picture-in-Picture window where supported.
 
 == Changelog ==
+
+= 1.4.1 =
+
+* Simplify live preview progress and recovery messages.
+* Suppress referrers from plugin preview pages without changing ordinary frontend pages.
 
 = 1.4.0 =
 
