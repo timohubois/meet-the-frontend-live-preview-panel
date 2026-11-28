@@ -24,6 +24,9 @@ final class PreviewDocument
 
     public function enhance(bool $isolated, bool $sourceRequested): void
     {
+        // Preview credentials live in the URL and must not be forwarded by the document.
+        header('Referrer-Policy: no-referrer');
+
         // Match isolated Gutenberg screens without disabling core's client-side media processing.
         // Older WordPress versions can also be isolated by the Gutenberg plugin.
         if ($isolated) {
