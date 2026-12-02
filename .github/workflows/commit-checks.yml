@@ -29,11 +29,16 @@ jobs:
           extensions: dom, mysqli
           tools: composer:v2
           coverage: none
-      - name: Cache Composer dependencies
+      - name: Locate Composer download cache
+        id: composer-cache
+        run: |
+          cache_dir=$(composer config cache-files-dir)
+          printf 'path=%s\n' "$cache_dir" >> "$GITHUB_OUTPUT"
+      - name: Cache Composer downloads
         uses: actions/cache@v6
         with:
-          path: vendor
-          key: ${{ runner.os }}-php-8.3-composer-${{ hashFiles('composer.lock') }}
+          path: ${{ steps.composer-cache.outputs.path }}
+          key: ${{ runner.os }}-composer-downloads-${{ hashFiles('composer.lock') }}
       - name: Check PHP
         run: |
           composer validate --strict
@@ -163,6 +168,20 @@ jobs:
           chmod +x "$bin_dir/wp"
           "$bin_dir/wp" --info
           printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
+      - name: Locate Composer download cache
+        if: matrix.timber != 'none'
+        id: composer-cache
+        run: |
+          cache_dir=$(composer config cache-files-dir)
+          printf 'path=%s\nmonth=%s\n' "$cache_dir" "$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cache Timber Composer downloads
+        if: matrix.timber != 'none'
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.composer-cache.outputs.path }}
+          # Rotate the key so the unlocked fixture can save newly resolved versions.
+          key: ${{ runner.os }}-composer-timber-downloads-${{ matrix.timber }}-${{ steps.composer-cache.outputs.month }}
+          restore-keys: ${{ runner.os }}-composer-timber-downloads-${{ matrix.timber }}-
       - name: Install isolated Timber dependency
         if: matrix.timber != 'none'
         run: |
