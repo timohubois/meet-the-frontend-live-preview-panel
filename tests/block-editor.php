@@ -276,11 +276,13 @@ try {
 
     // A late error after a metadata-only write must not be acknowledged just because the editor hash is unchanged.
     $base = $live->fingerprint($draft);
-    $keepModified = static function (array $data, array $postarr) use ($draft): array {
+    $keepPostDates = static function (array $data, array $postarr) use ($draft): array {
         if ((int) $postarr['ID'] === $draft) {
             $saved = get_post($draft);
-            $data['post_modified'] = $saved->post_modified;
-            $data['post_modified_gmt'] = $saved->post_modified_gmt;
+            // Core also refreshes the date of an undated draft on update.
+            foreach (['post_date', 'post_date_gmt', 'post_modified', 'post_modified_gmt'] as $field) {
+                $data[$field] = $saved->$field;
+            }
         }
         return $data;
     };
@@ -290,7 +292,7 @@ try {
             return new WP_Error('fixture_partial_save', 'Partial fixture write.', ['status' => 400]);
         },
     ]);
-    add_filter('wp_insert_post_data', $keepModified, 10, 2);
+    add_filter('wp_insert_post_data', $keepPostDates, 10, 2);
     try {
         $response = $send($route, ['mtflpp_partial_fixture' => 'Partially saved'], $base, 'PUT');
         $check(
@@ -300,7 +302,7 @@ try {
             'A metadata-only partial save must not confirm an unchanged editor baseline.'
         );
     } finally {
-        remove_filter('wp_insert_post_data', $keepModified, 10);
+        remove_filter('wp_insert_post_data', $keepPostDates, 10);
         unset($GLOBALS['wp_rest_additional_fields']['post']['mtflpp_partial_fixture']);
     }
 

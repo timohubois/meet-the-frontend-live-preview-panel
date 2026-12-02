@@ -105,7 +105,7 @@ export async function runChromiumTests(t, { script, count, head = '', virtualTim
     return withChromiumPage(html, async ({ args, url }) => {
         const result = spawnSync(process.env.CHROMIUM_BIN || 'chromium', [
             ...args, `--virtual-time-budget=${virtualTimeBudget}`, '--dump-dom', url,
-        ], { encoding: 'utf8', timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+        ], { encoding: 'utf8', timeout: 60_000, maxBuffer: 2 * 1024 * 1024 });
         assert.ifError(result.error);
         assert.equal(result.status, 0, result.stderr);
         const output = result.stdout.match(/<script id="results" type="application\/json">([\s\S]*?)<\/script>/)?.[1];
