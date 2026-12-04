@@ -201,13 +201,16 @@ function selectChange(eligible, reorder) {
     // boundary, not the common parent, so separate deletion ranges remain separate.
     const seen = new Map();
     const unique = precise.filter((item) => {
-        const boundary = item.kind === 'delete' ? item.following[0] || item.preceding[0] || item.after : item.after;
-        const node = boundary?.node;
+        const { after, boundaryIndex, kind } = item;
+        const siblings = after.children;
+        const atEnd = kind === 'delete' && boundaryIndex === siblings.length;
+        const boundary = kind === 'delete' ? siblings[atEnd ? boundaryIndex - 1 : boundaryIndex] ?? after : after;
+        const node = boundary.node;
         if (!node) return true;
-        const kind = item.kind === 'delete' && !item.following.length ? 'delete-last' : item.kind;
         const kinds = seen.get(node) || new Set();
-        if (kinds.has(kind)) return false;
-        kinds.add(kind);
+        const key = atEnd ? 'delete-last' : kind;
+        if (kinds.has(key)) return false;
+        kinds.add(key);
         seen.set(node, kinds);
         return true;
     });
@@ -258,9 +261,8 @@ function identifyElement(changes) {
         let entry, contextOnly = false;
         if (change.kind === 'delete') {
             contextOnly = !change.removed.some(renderedElement);
-            entry = contextOnly ? change.after
-                : change.following.find(renderedElement) || change.preceding.find(renderedElement)
-                    || change.following.find(liveElement) || change.preceding.find(liveElement) || change.after;
+            entry = (!contextOnly && (deletionBoundary(change, renderedElement) || deletionBoundary(change, liveElement)))
+                || change.after;
         } else if (change.kind === 'insert') {
             entry = change.added.find(renderedElement) || change.added.find(liveElement);
         } else entry = change.after;
@@ -274,6 +276,12 @@ function identifyElement(changes) {
     }
     const identified = direct.size ? direct : hidden;
     return identified.size === 1 ? identified.values().next().value : null;
+}
+
+function deletionBoundary({ after, boundaryIndex }, eligible) {
+    const siblings = after.children;
+    for (let i = boundaryIndex; i < siblings.length; i++) if (eligible(siblings[i])) return siblings[i];
+    for (let i = boundaryIndex - 1; i >= 0; i--) if (eligible(siblings[i])) return siblings[i];
 }
 
 function findMappedElement(entry, eligible) {
@@ -569,7 +577,10 @@ function changedCandidates(previous, next, move, cleanSource = false) {
         if (!referenceOnly || before.references !== after.references) {
             candidates.push({ kind: 'attributes', before, after, referenceOnly });
         }
-        align(before.children, after.children, before, after);
+        // A sole child can only align with its counterpart. Leaves need no sibling indexes.
+        if (before.children.length === after.children.length && before.children.length < 2) {
+            if (before.children.length) compare(before.children[0], after.children[0]);
+        } else align(before.children, after.children, before, after);
     }
     function align(before, after, oldParent, parent) {
         const local = parent.parent && oldParent.parent && parent.tag === oldParent.tag;
@@ -648,7 +659,7 @@ function changedCandidates(previous, next, move, cleanSource = false) {
                     unresolved(oldStart, oldEnd, newStart, newEnd);
                 } else if (deleted) {
                     candidates.push({ kind: 'delete', after: parent, removed: changed,
-                        following: after.slice(newStart), preceding: after.slice(0, newStart).reverse() });
+                        boundaryIndex: newStart });
                 } else candidates.push({ kind: 'insert', after: changed[0], added: changed });
                 return;
             }
@@ -679,7 +690,8 @@ function changedCandidates(previous, next, move, cleanSource = false) {
                 unresolved(oldStart, oldEnd, newStart, newEnd, anchors ? 'replacement' : undefined);
                 return;
             }
-            for (const [oldIndex, newIndex] of [...anchors, [oldEnd, newEnd]]) {
+            anchors.push([oldEnd, newEnd]);
+            for (const [oldIndex, newIndex] of anchors) {
                 range(oldStart, oldIndex, newStart, newIndex);
                 if (oldIndex < oldEnd) compare(before[oldIndex], after[newIndex]);
                 oldStart = oldIndex + 1;
@@ -887,9 +899,9 @@ function textOccurrences(text, value, limit = Infinity) {
 }
 
 function wordBoundary(text, index) {
-    // Inspect complete neighboring code points, including letters represented by a surrogate pair.
-    return !/[\p{L}\p{N}_]$/u.test(text.slice(Math.max(0, index - 2), index))
-        || !/^[\p{L}\p{N}_]/u.test(text.slice(index, index + 2));
+    // Inspect complete code points; a combining mark is part of the word, not a boundary.
+    return !/[\p{L}\p{M}\p{N}_]$/u.test(text.slice(Math.max(0, index - 2), index))
+        || !/^[\p{L}\p{M}\p{N}_]/u.test(text.slice(index, index + 2));
 }
 
 function replacesSubmittedText(a, b, before, after) {

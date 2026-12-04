@@ -16,6 +16,7 @@ function fixture(t) {
     return ({
         site = endpoint, userId = 1, broadcast = true, pending = false, error, hasPreview = false, followChanges = true,
         excludedSelectors = [], prepare, frameError, holdFrame = false, secureContext = true, inputsReady = true,
+        idle = Promise.resolve(),
     } = {}) => {
         const write = Promise.withResolvers(), started = Promise.withResolvers();
         const reports = [], timers = new Map();
@@ -46,6 +47,10 @@ function fixture(t) {
             setVisible(value) { this.visible = value; },
             report(text, state, details) { reports.push({ text, state, ...details }); },
         };
+        const config = {
+            endpoint: site, postId: 12, userId, available: true, base: 'original', strings: panelStrings,
+            comparisonExcludedSelectors: excludedSelectors,
+        };
         const session = vm.runInNewContext(`"use strict";\n${source}\ncreateLivePreview`, {
             AbortController, navigator: { locks }, performance: { now: () => now },
             window: { isSecureContext: secureContext, addEventListener: (name, callback) => { exit = callback; },
@@ -62,8 +67,9 @@ function fixture(t) {
                     comparisonSelectors = selectors; frameReport = report; return frames;
                 } },
             },
-        })({ endpoint: site, postId: 12, userId, available: true, strings: panelStrings, comparisonExcludedSelectors: excludedSelectors }, {
-            idle: Promise.resolve(), saving: false,
+        })(config, {
+            get idle() { return idle; },
+            saving: false,
             get ready() { return inputsReady; }, notReady: panelStrings.updating, notReadyState: 'input-wait',
             preparePreview() {
                 writes++; started.resolve();
@@ -90,6 +96,15 @@ function fixture(t) {
             frameReady: () => frameReport('', 'ready'),
             pauseForInputs() { inputsReady = false; session.pause(panelStrings.updating, 'input-wait'); },
             inputsArrived() { inputsReady = true; session.resume(); },
+            beginAutosave() {
+                const autosave = Promise.withResolvers();
+                idle = autosave.promise;
+                session.changed();
+                return (base) => {
+                    if (base) config.base = base;
+                    autosave.resolve();
+                };
+            },
             release: () => write.resolve({ url: '/preview' }), get writes() { return writes; },
         };
     };
@@ -117,6 +132,71 @@ test('only accepted preview generations pass their own input hints to frame load
     assert.equal(h.frames.lastLoad[0], '/latest');
     assert.equal(h.frames.lastLoad[3], newValues);
 });
+
+test('a refresh superseded while waiting for native idle does not write', async (t) => {
+    const nativeIdle = Promise.withResolvers();
+    const h = fixture(t)({ idle: nativeIdle.promise });
+    h.session.start();
+    await settle();
+    const first = h.session.pending;
+    assert.ok(first);
+    h.session.changed();
+    nativeIdle.resolve();
+    await first;
+    assert.equal(h.writes, 0, 'There is no reason to write content for a superseded generation.');
+    h.advance(275);
+    await h.session.pending;
+    assert.equal(h.writes, 1);
+    assert.equal(h.frames.loads, 1);
+});
+
+for (const lostLock of [false, true]) {
+    test(`a superseded write ${lostLock ? 'still reports a lost post lock' : 'does not show a temporary failure'}`, async (t) => {
+        const old = Promise.withResolvers();
+        const error = Object.assign(new Error('Preview write failed'), lostLock ? { code: 'mtflpp_post_locked' } : {});
+        let writes = 0;
+        const h = fixture(t)({ prepare: () => ++writes === 1 ? old.promise : Promise.resolve({ url: '/latest' }) });
+        h.session.start();
+        await h.started;
+        h.session.changed();
+        old.reject(error);
+        await h.session.pending;
+        assert.equal(h.reports.at(-1).state, lostLock ? 'paused' : 'stale');
+        h.advance(275);
+        await h.session.pending;
+        assert.equal(h.writes, lostLock ? 1 : 2);
+    });
+}
+
+for (const acknowledged of [true, false]) {
+    test(`a preview conflict ${acknowledged ? 'recovers after an acknowledged native autosave' : 'requires reload without an autosave receipt'}`, async (t) => {
+        const write = Promise.withResolvers();
+        let attempts = 0;
+        const h = fixture(t)({ prepare: () => ++attempts === 1 ? write.promise : Promise.resolve({ url: '/rebased' }) });
+        h.session.start();
+        await h.started;
+        const pending = h.session.pending;
+        const completeAutosave = h.beginAutosave();
+        write.reject(Object.assign(new Error('Saved post changed'), { code: 'mtflpp_preview_conflict' }));
+        h.advance(275);
+        await settle();
+        const stateBeforeReceipt = h.reports.at(-1).state;
+        const writesBeforeReceipt = h.writes;
+        completeAutosave(acknowledged ? 'rebased' : undefined);
+        await pending;
+        await h.session.pending;
+        assert.equal(stateBeforeReceipt, 'stale', 'Do not show a conflict while a native autosave is pending.');
+        assert.equal(writesBeforeReceipt, 1);
+        if (acknowledged) {
+            assert.equal(h.reports.some(({ reason }) => reason === 'reload'), false);
+            assert.equal(h.frames.lastLoad[0], '/rebased');
+        } else {
+            assert.equal(h.reports.at(-1).reason, 'reload');
+            assert.equal(h.frames.loads, 0);
+            assert.equal(h.writes, 1);
+        }
+    });
+}
 
 for (const matches of [true, false]) {
     test(`a native commit followed by a companion signal ${matches ? 'keeps an identical' : 'rejects a stale'} candidate at the edit deadline`, async (t) => {

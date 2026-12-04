@@ -103,7 +103,7 @@ try {
     $check(is_string($source), 'The actual HTML API buffer must expose a decodable source.');
     $check(str_starts_with($output, '<!doctype html>'), 'Do not prepend markup that would change document mode.');
     $check(!str_contains($source, 'data-mtflpp-source='), 'Do not recursively include the source payload.');
-    $check(str_contains($source, 'Grüße 日本語'), 'Unicode source text must survive the attribute/JSON round trip.');
+    $check(str_contains($source, 'Grüße 日本語'), 'Unicode must survive the attribute/JSON round trip.');
     $check(substr_count($output, '<script>') === 1, 'The payload must not inject executable script tags.');
     $check($preview->captureSource($output) === $output, 'Do not recursively process a captured response.');
     $processor = new WP_HTML_Tag_Processor($source);

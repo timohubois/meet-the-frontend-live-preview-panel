@@ -262,17 +262,20 @@ export function createBlockEditor(config) {
         }
     }
 
-    native.preparePreview = () => {
+    native.preparePreview = (followChanges = true) => {
         if (destroyed) throw new Error('This editor session has ended.');
         const data = values();
         const captured = inputs.run(() => acf?.capture());
         if (inputs.error) throw inputs.error;
         const body = captured?.size ? captured : null;
-        const types = { post_title: 'text', content: 'html', excerpt: 'html' };
-        const hints = submittedValues(body, Object.fromEntries(Object.entries(data).map(([key, value]) => [
-            key, { type: Object.hasOwn(types, key) ? types[key] : 'value', value },
-        ])), document);
-        const comparisonValues = Object.fromEntries(acf ? markAcfPlainText(hints) : hints);
+        let comparisonValues;
+        if (followChanges) {
+            const types = { post_title: 'text', content: 'html', excerpt: 'html' };
+            const hints = submittedValues(body, Object.fromEntries(Object.entries(data).map(([key, value]) => [
+                key, { type: Object.hasOwn(types, key) ? types[key] : 'value', value },
+            ])), document);
+            comparisonValues = Object.fromEntries(acf ? markAcfPlainText(hints) : hints);
+        }
         data.base = config.base;
         let request;
         if (body === null) request = apiFetch({ url: config.endpoint, method: 'POST', data });

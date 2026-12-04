@@ -35,7 +35,7 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
         let options;
         let finishNative;
         const original = { setTimeout, clearTimeout, fetch };
-        let nextTimer = 0;
+        let nextTimer = 0, now = 0;
         window.setTimeout = (callback, delay) => { timers.set(++nextTimer, { callback, delay }); return nextTimer; };
         window.clearTimeout = (id) => timers.delete(id);
         window.fetch = (url, request) => { requests.push(request); return new Promise(() => {}); };
@@ -109,11 +109,11 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
         const config = { available: true, acfEnabled: withAcf, endpoint: '/preview', base: 'base', strings: {} };
         const createPanel = (strings, callbacks) => { options = callbacks; return view; };
         const createScroll = () => ({ remember() {} });
-        const initPreview = new Function('imports', `${editorSource}\nreturn initLivePreview;`)({
+        const initPreview = new Function('imports', 'performance', `${editorSource}\nreturn initLivePreview;`)({
             ...previewInputs,
             '../panel/window.js': { createPreviewPanel: createPanel },
             '../preview/scroll.js': { createPreviewScroll: createScroll },
-        });
+        }, { now: () => now });
         if (withWordPress) {
             const idle = nativeEditor.idle;
             nativeEditor = new Function(`${nativeSource}\nreturn createNativeEditor;`)()(config, form);
@@ -132,7 +132,19 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
                 window.jQuery(document).triggerHandler('tinymce-editor-init', [initialized]);
             },
             close: () => options.onClose(),
-            async capture() { finishNative(); await Promise.resolve(); return requests[0].body; },
+            async capture() {
+                finishNative();
+                await Promise.resolve();
+                // Edits made while native work was pending supersede the first refresh.
+                if (!requests.length) {
+                    const [id, { callback, delay }] = [...timers].find(([, timer]) => timer.delay === 275);
+                    timers.delete(id);
+                    now += delay;
+                    callback();
+                    await Promise.resolve();
+                }
+                return requests[0].body;
+            },
             async runTask() {
                 for (const [id, timer] of [...timers]) if (timer.delay === 0) {
                     timers.delete(id);

@@ -173,8 +173,9 @@ test('Classic rendered row evidence adds optional evidence after native form dat
     const disabled = await h.native.preparePreview(false);
     assert.equal(h.requests[1].has('mtflpp_row_text_fields'), false);
     assert.equal(h.requests[1].has('mtflpp_row_markers'), false);
-    assert.equal(disabled.comparisonValues[key].rowMarkers, undefined);
-    assert.equal(disabled.comparisonValues[name].formatted, undefined);
+    assert.equal(disabled.comparisonValues, undefined);
+    assert.equal(h.requests[1].get(name), raw, 'Disabling following does not change the preview inputs.');
+    assert.equal(disabled.stillMatches(), true, 'Native commit checks still compare the submitted fields.');
     assert.equal(h.requests.length, 2);
     h.native.destroy();
 });

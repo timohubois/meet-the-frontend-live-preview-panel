@@ -228,7 +228,10 @@ final class Panel
             'compact' => __('Make preview smaller', 'meet-the-frontend-live-preview-panel'),
             'exitFullscreen' => __('Leave full screen', 'meet-the-frontend-live-preview-panel'),
             'pipFailed' => __('Couldn’t open the preview in its own window.', 'meet-the-frontend-live-preview-panel'),
-            'fullscreenFailed' => __('Couldn’t switch to or from full screen.', 'meet-the-frontend-live-preview-panel'),
+            'fullscreenFailed' => __(
+                'Couldn’t switch to or from full screen.',
+                'meet-the-frontend-live-preview-panel'
+            ),
             'windowNoticeHelp' => __('You can still use the preview here.', 'meet-the-frontend-live-preview-panel'),
             'loading' => __('Loading preview…', 'meet-the-frontend-live-preview-panel'),
             'preparing' => __('Preparing your first preview.', 'meet-the-frontend-live-preview-panel'),

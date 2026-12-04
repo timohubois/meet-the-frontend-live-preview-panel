@@ -121,9 +121,11 @@ try {
     $sameAuthorCalls = 0;
     $sameAuthor = static function (int $id) use ($admin, $check, &$sameAuthorCalls): void {
         ++$sameAuthorCalls;
-        update_metadata('post', $id, LivePreview::AUTHOR_META, $admin);
+        // Core compares the supplied value strictly to the string returned by a metadata read.
+        $value = (string) $admin;
+        update_metadata('post', $id, LivePreview::AUTHOR_META, $value);
         $check(
-            update_metadata('post', $id, LivePreview::AUTHOR_META, $admin) === false,
+            update_metadata('post', $id, LivePreview::AUTHOR_META, $value) === false,
             'The fixture must exercise the native unchanged-value return.'
         );
     };
