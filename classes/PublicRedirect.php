@@ -2,11 +2,12 @@
 
 namespace MeetTheFrontendLivePreviewPanel;
 
-use WP_Http;
 use WP_Post;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
+use WpOrg\Requests\Exception;
+use WpOrg\Requests\Iri;
 
 /** Check the published permalink without preview state or following an outbound redirect. */
 final class PublicRedirect
@@ -74,12 +75,16 @@ final class PublicRedirect
         ) {
             return null;
         }
-        // Core resolves ordinary relative locations. Preserve network-path references with an empty path.
-        $url = str_starts_with($location, '//')
-            ? wp_parse_url($permalink, PHP_URL_SCHEME) . ':' . $location
-            : WP_Http::make_absolute_url($location, $permalink);
+        // Use the same resolver as WordPress's HTTP transport without following the redirect.
+        try {
+            $base = new Iri($permalink);
+            $destination = Iri::absolutize($base, $location);
+        } catch (Exception) {
+            return null;
+        }
+        $url = (string) $destination;
         $destinationOrigin = self::origin($url);
-        if (!$destinationOrigin || explode('#', $url, 2)[0] === explode('#', $permalink, 2)[0]) {
+        if (!$destinationOrigin || explode('#', $url, 2)[0] === explode('#', (string) $base, 2)[0]) {
             return null;
         }
         // Show a path or an external origin and path, never query values, credentials, or fragments.
