@@ -42,25 +42,10 @@ Check your intended workflow on staging, including any optional integrations. De
 
 ## Development
 
-Use PHP 8.3 or later and Node.js 24.5 or later for development. Development dependencies are not included in plugin packages.
-
-```sh
-composer install
-composer check-platform-reqs
-composer validate --strict
-composer php:lint
-npm ci
-npm run lint
-npm run build
-npm test
-```
-
-Edit authored assets in `src/`, not generated files in `build/`. Browser tests require Chromium. PHP integration fixtures require a disposable WordPress installation; never run destructive uninstall checks against a project database.
-
-See [development and release instructions](docs/development.md), [architecture and compatibility](docs/architecture.md), and [comparison exclusions](docs/integrations.md).
+See [Commit Checks](.github/workflows/commit-checks.yml) for the development toolchain, test commands and disposable WordPress fixture setup. For release and listing jobs, see [GitHub Actions](.github/workflows/). For the supported theme and plugin hooks, see [Integrations](docs/integrations.md).
 
 ## License
 
 GPLv3 or later. See [LICENSE](LICENSE).
 
-Bundled icons are an unchanged subset of [`@wordpress/icons` 20.0.0](https://github.com/WordPress/gutenberg/tree/55ab503b80b1561f48414b2eb209c25b793a9e8a/packages/icons) by the WordPress Contributors, licensed GPL-2.0-or-later.
+Bundled icons are an unchanged subset of [`@wordpress/icons`](https://github.com/WordPress/gutenberg/tree/trunk/packages/icons) by the WordPress Contributors, licensed GPL-2.0-or-later.

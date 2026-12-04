@@ -58,7 +58,6 @@ jobs:
         run: |
           npm ci
           npm run lint
-          npm run build
           npm run test:unit
       - name: Upload built assets
         uses: actions/upload-artifact@v7

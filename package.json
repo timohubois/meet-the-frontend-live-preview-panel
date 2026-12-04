@@ -5,7 +5,9 @@
   "scripts": {
     "build": "wp-scripts build src/classic-editor.js src/block-editor.js src/term-editor.js src/revision-browser.js src/preview-navigation.js",
     "start": "wp-scripts start src/classic-editor.js src/block-editor.js src/term-editor.js src/revision-browser.js src/preview-navigation.js",
+    "pretest": "npm run build",
     "test": "node --test tests/*.mjs",
+    "pretest:unit": "npm run build",
     "test:unit": "node --test --test-skip-pattern=\"^Chromium:\" tests/*.mjs",
     "test:browser": "node --test --test-concurrency=1 --test-name-pattern=\"^Chromium:\" tests/*.mjs",
     "lint": "npm run lint:js && npm run lint:css",

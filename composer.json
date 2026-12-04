@@ -31,7 +31,10 @@
         "classmap": ["classes/Migrations/"]
     },
     "scripts": {
-        "php:lint": "vendor/bin/phpcs --standard=phpcs.xml .",
+        "php:lint": [
+            "vendor/bin/phpcs --standard=phpcs.xml .",
+            "@php tests/helpers/migrations-contract.php"
+        ],
         "php:lint:fix": "vendor/bin/phpcbf --standard=phpcs.xml ."
     }
 }
