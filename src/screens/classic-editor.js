@@ -19,7 +19,10 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         let values;
         try {
             window.tinymce?.triggerSave();
-            values = new FormData(form);
+            // Native form submission uses CRLF; URLSearchParams would keep textarea line endings as-is.
+            values = Array.from(new FormData(form), ([name, value]) => [
+                name, typeof value === 'string' ? value.replace(/\r\n?|\n/g, '\r\n') : value,
+            ]);
         } finally { capturing = false; }
         const data = new URLSearchParams();
         for (const [name, value] of values) {

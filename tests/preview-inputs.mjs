@@ -125,6 +125,23 @@ test('Classic captures the native form once, preserving ACF entries and excludin
     assert.equal(h.destroyed, 1);
 });
 
+test('Classic submits native form line endings for core fields and ACF values', async () => {
+    const field = 'acf[field_text]';
+    const raw = 'first\nsecond\r\nthird\rfourth';
+    const normalized = 'first\r\nsecond\r\nthird\r\nfourth';
+    const h = classicFixture({
+        entries: [['content', raw], [field, raw], ['acf[field_file]', { name: 'not-submitted.txt' }]],
+        controls: [{ name: field, localName: 'textarea', classList: { contains: () => false } }],
+    });
+    try {
+        const { comparisonValues, stillMatches } = await h.native.preparePreview(true);
+        assert.deepEqual([...h.requests[0]], [['content', normalized], [field, normalized], ['base', 'baseline']]);
+        assert.equal(comparisonValues.content.value, normalized);
+        assert.equal(comparisonValues[field].value, normalized);
+        assert.equal(stillMatches(), true);
+    } finally { h.native.destroy(); }
+});
+
 test('Classic ACF waits for conditional controls, then resumes and releases readiness listeners', () => {
     const h = classicFixture({ ready: false });
     assert.equal(h.native.ready, false);
