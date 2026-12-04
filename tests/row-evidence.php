@@ -41,7 +41,7 @@ $flyntRenderer = 'Flynt/renderComponent';
 $flynt->bindRowMarker(static fn (): string => 'unexpected marker');
 $check(apply_filters($flyntRenderer, $html, 'Fixture', []) === $html, 'Unavailable Flynt must not bind its hook.');
 $renderFlynt = static function ($output, string $componentName, array $row) use ($html) {
-    return $componentName === 'Fixture' && $row['label'] === "Second's row" ? $html : $output;
+    return $output === null && $componentName === 'Fixture' && $row['label'] === "Second's row" ? $html : $output;
 };
 try {
     $user = wp_insert_user([
@@ -181,6 +181,41 @@ try {
         'The Flynt adapter marks the rendered HTML using the row in the third argument.'
     );
     $check($selections === [], 'Built-in Flynt does not consult the public renderer filter.');
+
+    $probe = null;
+    $flynt->bindRowMarker(static function ($output, $row, $markRoot) use (&$probe) {
+        $probe = $markRoot;
+        return $output;
+    });
+    $wrap = static fn (string $contents): string => "<flynt-component name=\"Fixture\">$contents</flynt-component>";
+    $table = '<table><caption>Results</caption><thead><tr><th>Title</th></tr></thead>'
+        . '<tbody><tr><td><span>A &amp; B</span><br />C</td></tr></tbody></table>';
+    $cases = [
+        ["  " . $wrap('<div><h2>Heading</h2>' . $table . '</div>') . "\n", true],
+        [$wrap('<!-- A comment --><ul><li>First</li><li>Next</li></ul>'), true],
+        [$wrap('<p>First</p>') . '<p>Second root</p>', false],
+        [$wrap('<p>First</p>') . $wrap('<p>Another wrapper</p>'), false],
+        [$wrap('<div/><p>Implicit structure</p>'), false],
+        [$wrap('<table>Needs foster parenting<tbody><tr><td>Cell</td></tr></tbody></table>'), false],
+        [$wrap('<table><tr><td>Implicit table body</td></tr></table>'), false],
+        [$wrap('<p>Open paragraph'), false],
+        [$wrap('<p>Copy</p>') . '<!-- Incomplete comment', false],
+        [$wrap('<p><a href="/">Outside the simple grammar</a></p>'), false],
+        [str_replace('name="Fixture"', 'name="Other"', $wrap('<p>Different name</p>')), false],
+        [str_replace('name="Fixture"', 'name="Fixture" data-mtflpp-evidence-row="other:0"', $wrap('Copy')), false],
+    ];
+    foreach ($cases as [$markup, $fast]) {
+        $generic = apply_filters($renderer, $markup, $accepted[0]);
+        $output = apply_filters($flyntRenderer, $markup, 'Fixture', $accepted[0]);
+        $check(
+            is_callable($probe) && ($probe($markup, 'data-mtflpp-evidence-row', 'test:0') !== null) === $fast,
+            'Use the fast marker only for a verified single Flynt wrapper.'
+        );
+        $check(
+            $output === str_replace($marker, $flyntMarker, $generic),
+            'Fast or fallback markers must match the ordinary parser byte for byte.'
+        );
+    }
 } finally {
     remove_filter($policy, $select, 20);
     remove_filter($flyntRenderer, $renderFlynt, 10);

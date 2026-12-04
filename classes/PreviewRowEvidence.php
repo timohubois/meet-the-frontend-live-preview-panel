@@ -196,11 +196,11 @@ final class PreviewRowEvidence
             return $rows;
         };
         add_filter('acf/format_value/type=flexible_content', $format, PHP_INT_MAX, 3);
-        $mark = function (mixed $html, mixed $row = null) use ($site): mixed {
+        $mark = function (mixed $html, mixed $row = null, ?callable $markRoot = null) use ($site): mixed {
             if (!is_string($html) || !is_array($row) || get_current_blog_id() !== $site) {
                 return $html;
             }
-            return $this->markRow($html, $row);
+            return $this->markRow($html, $row, $markRoot);
         };
         if ($binding instanceof RowMarkerAdapter) {
             $binding->bindRowMarker($mark);
@@ -210,13 +210,21 @@ final class PreviewRowEvidence
         add_filter('wp_template_enhancement_output_buffer', [$this, 'discardDuplicates'], PHP_INT_MAX - 1);
     }
 
-    private function markRow(string $html, array $row): string
+    private function markRow(string $html, array $row, ?callable $markRoot): string
     {
         $marker = $row[self::ROW_DATA] ?? null;
         if (!is_string($marker) || !preg_match('/^[a-f0-9]{64}$/D', $marker)) {
             return $html;
         }
         $this->rendered[$marker] = ($this->rendered[$marker] ?? 0) + 1;
+        try {
+            $marked = $markRoot ? $markRoot($html, self::ATTRIBUTE, $marker . ':0') : null;
+            if ($marked !== null) {
+                return $marked;
+            }
+        } catch (\Throwable) {
+            // An optional renderer fast path cannot replace the ordinary parser on failure.
+        }
         $fragment = WP_HTML_Processor::create_fragment($html);
         $index = 0;
         while ($fragment && $fragment->next_tag()) {
