@@ -190,8 +190,14 @@ try {
     $wrap = static fn (string $contents): string => "<flynt-component name=\"Fixture\">$contents</flynt-component>";
     $table = '<table><caption>Results</caption><thead><tr><th>Title</th></tr></thead>'
         . '<tbody><tr><td><span>A &amp; B</span><br />C</td></tr></tbody></table>';
+    $article = '<h2>A <em>typical</em> section</h2><p>A <a href="/more"><strong>link</strong>'
+        . ' with <img src="/icon.png" alt="an icon"></a> and <code>inline code</code>.</p>'
+        . '<blockquote><p><b>Quoted</b> <i>text</i></p></blockquote><hr />'
+        . '<figure><picture><source srcset="/wide.webp" type="image/webp"><img src="/image.jpg" alt="Example">'
+        . '</picture><figcaption><a href="/credit">Credit</a></figcaption></figure>';
     $cases = [
         ["  " . $wrap('<div><h2>Heading</h2>' . $table . '</div>') . "\n", true],
+        [$wrap($article . $table), true],
         [$wrap('<!-- A comment --><ul><li>First</li><li>Next</li></ul>'), true],
         [$wrap('<p>First</p>') . '<p>Second root</p>', false],
         [$wrap('<p>First</p>') . $wrap('<p>Another wrapper</p>'), false],
@@ -200,7 +206,12 @@ try {
         [$wrap('<table><tr><td>Implicit table body</td></tr></table>'), false],
         [$wrap('<p>Open paragraph'), false],
         [$wrap('<p>Copy</p>') . '<!-- Incomplete comment', false],
-        [$wrap('<p><a href="/">Outside the simple grammar</a></p>'), false],
+        [$wrap('<p><a href="/"><em><a href="/other">Nested links</a></em></a></p>'), false],
+        [$wrap('<p><strong><em>Misnested emphasis</strong></em></p>'), false],
+        [$wrap('<a href="/"><div>A link around a block</div></a>'), false],
+        [$wrap('<p>Before <img src="/image.jpg"></img> after</p>'), false],
+        [$wrap('<p>Before <source srcset="/image.jpg"> after</p>'), false],
+        [$wrap('<video><source src="/video.mp4"></video>'), false],
         [str_replace('name="Fixture"', 'name="Other"', $wrap('<p>Different name</p>')), false],
         [str_replace('name="Fixture"', 'name="Fixture" data-mtflpp-evidence-row="other:0"', $wrap('Copy')), false],
     ];
