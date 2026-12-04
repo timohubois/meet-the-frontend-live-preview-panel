@@ -113,6 +113,17 @@ async function browserTests() {
         const next = await doc(section('First') + section('Last'));
         equal(scrolling.findTarget(previous, next), next.querySelectorAll('section')[1], 'A deletion should not be mistaken for an edit to the surviving heading.');
     });
+    await check('many independent deletions preserve their own surviving boundaries', async (scrolling, doc) => {
+        const regions = Array.from({ length: 128 }, (_, i) => [section(`Removed ${i}`), section(`Kept ${i}`)]);
+        const previous = await doc(regions.flat().join(''));
+        const next = await doc(regions.map(([, kept]) => kept).join(''));
+        equal(scrolling.findTarget(previous, next), null, 'Do not merge independent deletions into a single scroll target.');
+        const comparison = createPreviewComparison(defaults);
+        comparison.capture(previous, { removed: { type: 'text', value: 'Removed 64' } });
+        comparison.capture(next, { removed: { type: 'text', value: '' } });
+        equal(comparison.findChange(previous, next), next.querySelectorAll('section')[64],
+            'When input confirms a deletion, follow its own next surviving section.');
+    });
     await check('deleting the last section follows the preceding section, not its last descendant', async (scrolling, doc) => {
         const previous = await doc(section('First') + section('Removed'));
         const next = await doc(section('First'));
@@ -1551,7 +1562,7 @@ async function browserTests() {
             const before = await doc(old + clock(1), options), after = await doc(next + clock(2), options);
             equal(follow(scrolling, before, after, hints(old, 'html'), hints(next, 'html')), after.querySelector('img'), 'Do not search attachment IDs as visible text.');
         });
-        for (const [old, next] of [['catapult', 'dogmatic'], ['bobcat.', 'bobdog.']]) {
+        for (const [old, next] of [['catapult', 'dogmatic'], ['bobcat.', 'bobdog.'], ['cat\u0301', 'dog\u0301']]) {
             await check(`${mode}: ${old} → ${next} is not an exact word transition`, async (scrolling, doc) => {
                 const before = await doc(content(old) + clock(1), options), after = await doc(content(next) + clock(2), options);
                 equal(follow(scrolling, before, after, hints('cat'), hints('dog')), null, 'A substring inside another word is weak evidence, not confirmation.');
@@ -2509,6 +2520,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 630, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 633, virtualTimeBudget: 60000,
     });
 });

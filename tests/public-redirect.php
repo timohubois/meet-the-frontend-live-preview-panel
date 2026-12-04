@@ -59,7 +59,10 @@ try {
 
     $cases = [
         [301, '/example/Base/?private=not-shown#fragment', '/example/Base/'],
-        [302, '../elsewhere/', '/example/elsewhere/'],
+        [302, '../elsewhere/', wp_parse_url(home_url('/example/elsewhere/'), PHP_URL_PATH)],
+        [302, './elsewhere/', wp_parse_url(home_url('/example/base/elsewhere/'), PHP_URL_PATH)],
+        [302, '..', wp_parse_url(home_url('/example/'), PHP_URL_PATH)],
+        [302, '/example/base/../elsewhere/', '/example/elsewhere/'],
         [307, 'https://another.example/page/?token=not-shown', 'https://another.example/page/'],
         [308, '//another.example', wp_parse_url($permalink, PHP_URL_SCHEME) . '://another.example/'],
         [200, '/misleading-location/', null],

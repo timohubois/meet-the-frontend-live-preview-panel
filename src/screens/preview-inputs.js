@@ -21,16 +21,23 @@ export function submittedValues(body, coreValues, root) {
     const result = new Map(Object.entries(coreValues));
     if (!body) return result;
     try {
+        // FormData and URLSearchParams scan the submitted entries on each lookup.
+        const byName = new Map();
+        for (const [name, value] of body) {
+            const values = byName.get(name);
+            if (values) values.push(value);
+            else byName.set(name, [value]);
+        }
         const hidden = new Set();
         for (const control of root.querySelectorAll('input[name], textarea[name], select[name]')) {
-            if (result.has(control.name) || !body.has(control.name) || control.type === 'password') continue;
+            const submitted = byName.get(control.name);
+            if (result.has(control.name) || !submitted || control.type === 'password') continue;
             if (control.type === 'hidden') {
                 hidden.add(control.name);
                 continue;
             }
             const textual = control.localName === 'textarea'
                 || ['text', 'search', 'email', 'url', 'tel'].includes(control.type);
-            const submitted = body.getAll(control.name);
             let type = 'value';
             if (textual && submitted.length === 1) type = control.classList.contains('wp-editor-area') ? 'html' : 'text';
             result.set(control.name, { type, value: submitted.length === 1 ? submitted[0] : JSON.stringify(submitted) });
@@ -38,7 +45,7 @@ export function submittedValues(body, coreValues, root) {
         // Repeated hidden values can corroborate order, never a text match or ordinary edit.
         for (const name of hidden) {
             if (result.has(name)) continue;
-            const submitted = body.getAll(name);
+            const submitted = byName.get(name);
             if (submitted.length > 1) result.set(name, {
                 type: 'order', value: JSON.stringify(submitted), members: JSON.stringify(submitted.sort()),
             });

@@ -227,14 +227,15 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
     }
 
     function update() {
-        if (!previewActive || refreshTask || nativeEditor.ready === false || nativeEditor.previewing || nativeEditor.saving) return;
-        cancelScheduledRefresh();
         const version = generation;
+        const canUpdate = () => previewActive && nativeEditor.ready !== false && !nativeEditor.previewing && !nativeEditor.saving;
+        if (refreshTask || !canUpdate()) return;
+        cancelScheduledRefresh();
         report(strings.updating);
         refreshTask = (async () => {
             try {
                 await nativeEditor.idle;
-                if (!previewActive || nativeEditor.ready === false || nativeEditor.saving) return;
+                if (!canUpdate() || version !== generation) return;
                 const base = config.base;
                 let result;
                 let failure;
@@ -249,16 +250,15 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
                 }
                 // An overlapping classic draft autosave may invalidate both a success and a failure.
                 await nativeEditor.idle;
-                if (!previewActive || nativeEditor.ready === false || nativeEditor.saving || base !== config.base) return;
+                if (!canUpdate() || base !== config.base) return;
                 if (failure) throw failure;
-                if (typeof result.url !== 'string') {
-                    throw Object.assign(new Error(result.message || strings.failed), { code: result.code });
+                if (typeof result?.url !== 'string') {
+                    throw Object.assign(new Error(result?.message || strings.failed), { code: result?.code });
                 }
-                if (previewActive && version === generation) {
-                    await loadFrame(result.url, version, result);
-                }
+                if (version === generation) await loadFrame(result.url, version, result);
             } catch (error) {
-                if (previewActive && !nativeEditor.saving) reportFailure(error);
+                // A stale request can still prove a session-wide failure (e.g. a lost post lock).
+                if (canUpdate() && (version === generation || failureReason(error))) reportFailure(error);
             } finally {
                 refreshTask = null;
                 // An edit queued during this refresh has already spent time waiting.

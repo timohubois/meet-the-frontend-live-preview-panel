@@ -163,6 +163,10 @@ test('block comparison values are frozen at capture and never sent to the endpoi
     assert.equal(Object.hasOwn(result.comparisonValues, '_acf_nonce'), false);
     assert.equal(h.calls.requests[0].body.has('comparisonValues'), false);
     assert.equal(h.calls.requests[0].body.get('content'), expected);
+    const disabled = await h.native.preparePreview(false);
+    assert.equal(disabled.comparisonValues, undefined);
+    assert.equal(h.calls.requests[1].body.get('content'), h.state.content);
+    assert.equal(h.calls.requests[1].body.get('acf[field_test]'), 'Unsaved ACF');
     h.native.destroy();
 });
 

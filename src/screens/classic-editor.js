@@ -25,17 +25,21 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         for (const [name, value] of values) {
             if (typeof value === 'string' && ['post_title', 'content', 'excerpt'].includes(name)) data.append(name, value);
         }
-        const coreValues = Object.fromEntries([...data].map(([key, value]) => [
+        const coreValues = followChanges && Object.fromEntries([...data].map(([key, value]) => [
             key, { type: key === 'post_title' ? 'text' : 'html', value },
         ]));
         inputs.run(() => acf?.appendFormFields(data, values));
         if (inputs.error) throw inputs.error;
+        if (!followChanges) {
+            data.set('base', config.base);
+            return { data };
+        }
         let hints = submittedValues(data, coreValues, form);
         try { hints = acf?.comparisonValues(hints, data) ?? hints; }
         catch { /* Optional hints do not prevent a valid preview. */ }
         const comparisonValues = Object.fromEntries(hints);
         const rowFields = new Set();
-        if (followChanges) for (const hint of Object.values(comparisonValues)) {
+        for (const hint of Object.values(comparisonValues)) {
             if (hint?.type !== 'row-order' || !hint.fieldsByRow) continue;
             for (const fields of Object.values(hint.fieldsByRow).filter(Array.isArray)) for (const name of fields) {
                 if (comparisonValues[name]?.type === 'html' && data.has(name)) rowFields.add(name);
@@ -45,13 +49,13 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         // PHP can truncate large forms; keep the optional hint after the required baseline.
         if (rowFields.size) data.set('mtflpp_row_text_fields', JSON.stringify([...rowFields]));
         // Preserve the actual submitted controls (including hidden and repeated values), not optional evidence.
-        const rowSubmission = followChanges && Object.values(comparisonValues).some((hint) => hint?.type === 'row-order')
+        const rowSubmission = Object.values(comparisonValues).some((hint) => hint?.type === 'row-order')
             ? [...data].filter(([name]) => !['base', '_acf_nonce', 'mtflpp_row_text_fields'].includes(name))
             : undefined;
-        if (followChanges && config.previewRowEvidence) requestRowMarkers(data);
+        if (config.previewRowEvidence) requestRowMarkers(data);
         return { data, comparisonValues, rowFields, rowSubmission };
     }
-    nativeEditor.preparePreview = async (followChanges) => {
+    nativeEditor.preparePreview = async (followChanges = true) => {
         const { data, comparisonValues, rowFields, rowSubmission } = capturePreview(followChanges);
         const response = await fetch(config.endpoint, {
             method: 'POST', credentials: 'same-origin',
@@ -59,17 +63,19 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         });
         const result = await response.json();
         if (!response.ok) throw Object.assign(new Error(result.message || config.strings.failed), { code: result.code });
+        const stillMatches = () => {
+            const current = capturePreview(followChanges);
+            return current.data.toString() === data.toString() && (!followChanges
+                || JSON.stringify(current.comparisonValues) === JSON.stringify(comparisonValues));
+        };
+        if (!followChanges) return { url: result.url, stillMatches };
         const displayValues = { ...comparisonValues };
         for (const name of rowFields) {
             const formatted = result.rowDisplayText?.[name];
             if (typeof formatted === 'string') displayValues[name] = { ...displayValues[name], formatted };
         }
-        if (followChanges && config.previewRowEvidence) addRowMarkers(displayValues, result.rowMarkers);
-        return { url: result.url, comparisonValues: displayValues, rowSubmission, stillMatches: () => {
-            const current = capturePreview(followChanges);
-            return current.data.toString() === data.toString() && (!followChanges
-                || JSON.stringify(current.comparisonValues) === JSON.stringify(comparisonValues));
-        } };
+        if (config.previewRowEvidence) addRowMarkers(displayValues, result.rowMarkers);
+        return { url: result.url, comparisonValues: displayValues, rowSubmission, stillMatches };
     };
     const preview = createLivePreview(config, nativeEditor, {
         inlineLauncher,
