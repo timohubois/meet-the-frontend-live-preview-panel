@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: preview, live preview, block editor
 Requires at least: 6.9
 Tested up to: 7.1
-Stable tag: 1.4.1
+Stable tag: 1.4.2
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -112,6 +112,13 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 8. Keep the preview in a separate Picture-in-Picture window where supported.
 
 == Changelog ==
+
+= 1.4.2 =
+
+* Speed up live preview updates on large editor forms and when following edits on Flynt pages with rich text or tables.
+* Match native WordPress line endings in the Classic Editor so unchanged ACF rich text does not need to be rewritten.
+* Prevent errors from older refreshes from interrupting newer previews.
+* Handle relative preview redirects and improve following edits in text with combining characters.
 
 = 1.4.1 =
 
