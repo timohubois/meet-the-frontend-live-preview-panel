@@ -88,8 +88,8 @@ $readSource = static function (string $output): ?string {
     return null;
 };
 $hooks = [
-    'template_include', 'wp_template_enhancement_output_buffer', 'show_admin_bar', 'wp_head', 'wp_enqueue_scripts',
-    'shutdown',
+    'template_redirect', 'template_include', 'wp_before_include_template', 'wp_template_enhancement_output_buffer',
+    'wp_should_output_buffer_template_for_enhancement', 'show_admin_bar', 'wp_head', 'wp_enqueue_scripts', 'shutdown',
 ];
 $originalHooks = [];
 foreach ($hooks as $hook) {
@@ -234,43 +234,78 @@ try {
         'Leave the naming script on ordinary WordPress previews.'
     );
 
-    foreach ([false, true] as $requested) {
-        foreach ([false, true] as $target) {
-            // Earlier buffer runs can register their own core enhancement callbacks.
-            foreach (['wp_head', 'wp_template_enhancement_output_buffer'] as $hook) {
-                if ($originalHooks[$hook] === null) {
-                    unset($GLOBALS['wp_filter'][$hook]);
-                } else {
-                    $GLOBALS['wp_filter'][$hook] = clone $originalHooks[$hook];
-                }
+    $scenarios = [
+        'ordinary page' => [false, false, false],
+        'unmatched preview' => [true, false, false],
+        'preview without follow' => [false, true, false],
+        'streaming preview' => [true, true, true],
+        'captured preview' => [true, true, false],
+    ];
+    $resetHooks = ['wp_head', 'wp_before_include_template', 'wp_template_enhancement_output_buffer',
+        'wp_should_output_buffer_template_for_enhancement'];
+    foreach ($scenarios as $scenario => [$requested, $target, $stream]) {
+        // Retain WordPress's template callback but dispatch only the redirect hooks under test.
+        unset($GLOBALS['wp_filter']['template_redirect']);
+        foreach ($resetHooks as $hook) {
+            if ($originalHooks[$hook] === null) {
+                unset($GLOBALS['wp_filter'][$hook]);
+            } else {
+                $GLOBALS['wp_filter'][$hook] = clone $originalHooks[$hook];
             }
-            PreviewSourceFixture::$target = $target;
-            $preview = $makePreview($requested);
-            $level = ob_get_level();
-            $preview->checkPreviewTarget();
+        }
+        if ($stream) {
+            add_filter('wp_should_output_buffer_template_for_enhancement', '__return_false', PHP_INT_MAX);
+        }
+        PreviewSourceFixture::$target = $target;
+        $preview = $makePreview($requested);
+        add_action('template_redirect', [$preview, 'checkPreviewTarget'], -1);
+        $capture = $requested && $target && !$stream;
+        if ($capture) {
+            add_action('template_redirect', 'ob_start', 10, 0);
+        }
+        ob_start();
+        $level = ob_get_level();
+        do_action('template_redirect');
+        $check(
+            has_action('wp_head', 'wp_post_preview_js') === ($target ? false : 1),
+            'Only matched panel previews skip native tab naming, with or without source capture.'
+        );
+        $check(ob_get_level() === $level + ($capture ? 2 : 0), "Open one native buffer early: $scenario.");
+        $check(
+            has_action('wp_before_include_template', 'wp_start_template_enhancement_output_buffer')
+                === ($capture ? false : 1000),
+            'Skip the normal native start only when the early start succeeds.'
+        );
+        foreach (['template_include', 'shutdown'] as $hook) {
             $check(
-                has_action('wp_head', 'wp_post_preview_js') === ($target ? false : 1),
-                'Only matched panel previews skip native tab naming, with or without source capture.'
+                ($GLOBALS['wp_filter'][$hook] ?? null) == $originalHooks[$hook],
+                'Leave template loading and shutdown hooks unchanged.'
             );
-            $expected = $requested && $target;
+        }
+
+        do_action('wp_before_include_template', 'fixture.php');
+        if ($capture) {
+            $check(ob_get_level() === $level + 2, 'The template hook must not open a second native buffer.');
+            // A renderer opens its own buffer. A footer plugin cleans the top one, not the one it opened.
+            ob_start();
+            echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted test response.
+            $processed = str_replace('Server-rendered content', 'Processed by footer plugin', ob_get_clean());
+            echo $processed; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted test response.
+            $rendered = ob_get_clean();
+            echo $rendered; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted test response.
+            ob_end_flush();
+            $source = $readSource(ob_get_clean());
             $check(
-                (($GLOBALS['wp_filter']['wp_template_enhancement_output_buffer'] ?? null)
-                    != $originalHooks['wp_template_enhancement_output_buffer']) === $expected,
-                'Use native buffering only for opted-in target previews.'
+                is_string($source) && str_contains($source, 'Processed by footer plugin'),
+                'Capture the processed response after nested buffers close.'
             );
-            $check(ob_get_level() === $level, 'Register the core filter without starting a custom buffer.');
-            foreach (['template_include', 'shutdown'] as $hook) {
-                $check(
-                    ($GLOBALS['wp_filter'][$hook] ?? null) == $originalHooks[$hook],
-                    'Leave template loading and shutdown hooks unchanged.'
-                );
+        } else {
+            // Matched previews that opt out of buffering and non-preview requests must not capture source.
+            echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Trusted test response.
+            while (ob_get_level() > $level) {
+                ob_end_flush();
             }
-            if ($expected) {
-                $check(
-                    is_string($readSource(apply_filters('wp_template_enhancement_output_buffer', $html, $html))),
-                    'The native filter must accept its real one-argument callback registration.'
-                );
-            }
+            $check($readSource(ob_get_clean()) === null, "Do not capture source: $scenario.");
         }
     }
 } finally {
