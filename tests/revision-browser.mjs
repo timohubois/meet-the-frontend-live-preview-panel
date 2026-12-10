@@ -11,7 +11,10 @@ const revision = (id, address = url(id)) => ({
     id, get: (key) => ({ mtflppPreviewUrl: address, dateShort: `Date ${id}`, author: { name: `Author ${id}` } })[key],
 });
 
-function fixture({ visible = true, selected = revision(11), isolated = false, excludedSelectors = [], deferRestore = false } = {}) {
+function fixture({
+    visible = true, selected = revision(11), isolated = false, excludedSelectors = [], deferRestore = false,
+    deferMatch = false, deferCapture = false, captureSkipped = () => false,
+} = {}) {
     const timers = new Map(), listeners = new Map(), events = new Map(), reports = [], allFrames = [], scrolls = [];
     const adjacent = [], classes = new Set(['mtflpp-launcher']);
     const attributes = new Map();
@@ -57,7 +60,7 @@ function fixture({ visible = true, selected = revision(11), isolated = false, ex
         off: (event, callback) => { assert.equal(listeners.get(event), callback); listeners.delete(event); },
     };
     const context = {
-        URL, console,
+        URL, AbortController, console,
         window: { crossOriginIsolated: isolated, location: { origin: 'http://site.local' }, addEventListener: (event, callback) => events.set(event, callback) },
         setTimeout(callback, delay) { timers.set(++nextTimer, { callback, delay }); return nextTimer; },
         clearTimeout: (id) => timers.delete(id),
@@ -74,6 +77,7 @@ function fixture({ visible = true, selected = revision(11), isolated = false, ex
         } },
         '../preview/scroll.js': { createPreviewScroll: () => ({
             remember: (doc) => scrolls.push(['remember', doc]),
+            watchInput() {},
             restore(doc, target, canFollow) {
                 scrolls.push(['restore', doc, target]);
                 const restoration = { doc, target, canFollow };
@@ -88,13 +92,18 @@ function fixture({ visible = true, selected = revision(11), isolated = false, ex
             const values = new WeakMap();
             return {
                 capture(doc, submitted) {
-                    values.set(doc, submitted);
-                    captures.push({ doc, values: submitted, containment: doc.documentElement.style.getPropertyValue('overscroll-behavior') });
+                    const capture = { doc, values: submitted, containment: doc.documentElement.style.getPropertyValue('overscroll-behavior') };
+                    captures.push(capture);
+                    if (!captureSkipped(submitted)) values.set(doc, submitted);
+                    if (deferCapture && captures.length === 1) return new Promise((resolve) => { capture.resolve = resolve; });
                 },
-                findChange(previous, next) {
-                    comparisons.push({ previous, next, before: values.get(previous), after: values.get(next),
-                        previousMounted: children.some((frame) => frame.contentDocument === previous) });
-                    return values.has(previous) && values.has(next) ? 'target' : null;
+                findChange(previous, next, signal) {
+                    const match = { previous, next, before: values.get(previous), after: values.get(next), signal,
+                        previousMounted: children.some((frame) => frame.contentDocument === previous) };
+                    comparisons.push(match);
+                    const target = values.has(previous) && values.has(next) ? 'target' : null;
+                    if (deferMatch) return new Promise((resolve) => { match.resolve = () => resolve(target); });
+                    return target;
                 },
             };
         } },
@@ -103,20 +112,22 @@ function fixture({ visible = true, selected = revision(11), isolated = false, ex
     init({ postId: 1, currentPreviewUrl: url(1), strings, comparisonExcludedSelectors: excludedSelectors }, model, {
         ownerDocument: doc, after: (element) => adjacent.push(element),
     });
+    async function runTimers(delay = 250) {
+        for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.callback(); }
+        await flush();
+    }
     return {
         view, options, adjacent, classes, attributes, container, button, reports, children, allFrames, timers, scrolls, captures, comparisons, restorations, comparisonSelectors, listeners,
         viewportChanges,
         get title() { return title; }, get clears() { return clears; }, get returned() { return returned; },
         get last() { return reports.at(-1); },
         select(next) { selected = next; listeners.get('update:revisions')?.(); },
-        async runTimers(delay = 250) {
-            for (const [id, timer] of [...timers]) if (timer.delay === delay) { timers.delete(id); timer.callback(); }
-            await flush();
-        },
-        async load(frame = allFrames.at(-1), marked = true) {
+        runTimers,
+        async load(frame = allFrames.at(-1), marked = true, compare = true) {
             const declarations = new Map();
             frame.contentDocument = marked === null ? null : {
                 querySelector: () => marked ? { content: new URL(frame.src).searchParams.get('mtflpp_token') } : null,
+                defaultView: { scrollY: 0 },
                 documentElement: { style: {
                     setProperty: (name, value, priority) => declarations.set(name, { value, priority }),
                     getPropertyValue: (name) => declarations.get(name)?.value ?? '',
@@ -124,6 +135,7 @@ function fixture({ visible = true, selected = revision(11), isolated = false, ex
                 } },
             };
             frame.onload?.(); await flush();
+            if (compare) await runTimers(0);
         },
         hide: (persisted = false) => events.get('pagehide')({ persisted }),
     };
@@ -159,7 +171,7 @@ test('revision selection intent follows accepted frames, not canceled selections
 });
 
 test('frame capture precedes comparison and deletion analysis runs before the old iframe is removed', async () => {
-    const h = fixture();
+    const h = fixture({ deferRestore: true });
     await h.load();
     const previous = h.children[0].contentDocument;
     h.select(revision(12));
@@ -173,8 +185,53 @@ test('frame capture precedes comparison and deletion analysis runs before the ol
     const restored = h.scrolls.filter(([operation]) => operation === 'restore').at(-1);
     assert.deepEqual(restored, ['restore', comparison.next, 'target']);
     assert.equal(restored.length, 3, 'Scrolling still receives one identified element, not comparison state.');
-    assert.equal(h.restorations.at(-1).canFollow(), true, 'The frame owns deferred reveal eligibility.');
+    const presentation = h.restorations.at(-1);
+    assert.equal(presentation.canFollow(), true, 'The frame owns deferred reveal eligibility.');
+    presentation.resolve('target'); await flush();
+    assert.equal(presentation.canFollow(), false, 'A completed refresh no longer watches scroll input.');
     assert.equal(h.children.length, 1);
+});
+
+test('first open becomes ready without waiting for its baseline comparison capture', async () => {
+    const h = fixture({ deferCapture: true });
+    await h.load();
+    assert.equal(h.last.state, 'ready');
+    assert.equal(h.children.length, 1);
+    h.captures[0].resolve();
+    await flush();
+    assert.equal(h.captures[0].doc.documentElement.style.getPropertyValue('overscroll-behavior'), 'contain');
+});
+
+test('a late comparison does not have a deadline, but a newer selection aborts it', async () => {
+    const h = fixture({ deferMatch: true });
+    await h.load();
+    const previous = h.children[0];
+    h.select(revision(12)); await h.runTimers(); await h.load();
+    const stale = h.comparisons.at(-1);
+    await h.runTimers(30000);
+    assert.equal(h.last.state, 'loading');
+    assert.equal(h.children[0], previous);
+    h.select(revision(13)); await h.runTimers(); await h.load();
+    assert.equal(stale.signal.aborted, true);
+    stale.resolve();
+    await flush();
+    assert.equal(h.children[0], previous);
+    h.comparisons.at(-1).resolve();
+    await flush();
+    assert.equal(h.last.state, 'ready');
+    assert.equal(h.title, 'Date 13 — Author 13');
+});
+
+test('scrolling the old preview while a match is pending keeps the manually chosen position', async () => {
+    const h = fixture({ deferMatch: true });
+    await h.load();
+    h.select(revision(12)); await h.runTimers(); await h.load();
+    const match = h.comparisons.at(-1);
+    match.previous.defaultView.scrollY = 500;
+    match.resolve();
+    await flush();
+    assert.deepEqual(h.scrolls.slice(-2), [['remember', match.previous], ['restore', match.next, undefined]]);
+    assert.equal(h.last.state, 'ready');
 });
 
 test('breakpoint following uses only the current iframe’s last revealed target', async () => {
@@ -282,7 +339,8 @@ test('enabling following during a disabled load establishes a baseline even with
     await h.load();
     assert.equal(h.captures.length, 1);
     assert.equal(h.captures[0].values.revision.value, 12);
-    assert.equal(h.scrolls.filter(([operation]) => operation === 'restore').at(-1)[2], null);
+    assert.equal(h.comparisons.length, 0, 'This load establishes a baseline without following a change.');
+    assert.equal(h.scrolls.filter(([operation]) => operation === 'restore').at(-1)[2], undefined);
     h.select(revision(13)); await h.runTimers(); await h.load();
     assert.equal(h.comparisons.at(-1).before.revision.value, 12);
     assert.equal(h.comparisons.at(-1).after.revision.value, 13);
@@ -367,6 +425,70 @@ test('rapid slider changes cancel old loads, debounce and display only the lates
     await h.load();
     assert.equal(h.title, 'Date 14 — Author 14');
     assert.equal(h.timers.size, 0);
+});
+
+test('a gesture discards a hidden navigation and retries the same URL only after release', async () => {
+    const h = fixture(); await h.load();
+    const previous = h.children[0];
+    h.select(revision(12)); await h.runTimers();
+    const incoming = h.children[1], lateLoad = incoming.onload;
+    h.options.onGeometryBusy(true);
+    assert.deepEqual(h.children, [previous], 'Keep the last rendered preview visible.');
+    assert.equal(h.timers.size, 0, 'Waiting for the gesture does not run the navigation timeout.');
+    lateLoad(); await flush();
+    assert.equal(h.captures.length, 1, 'A detached iframe cannot establish a baseline.');
+    assert.equal(h.title, 'Date 11 — Author 11');
+    h.options.onGeometryBusy(false);
+    assert.equal(h.children.length, 2);
+    assert.notEqual(h.children[1], incoming);
+    assert.equal(h.children[1].src, incoming.src);
+    await h.load();
+    assert.equal(h.children.length, 1);
+    assert.equal(h.title, 'Date 12 — Author 12');
+});
+
+test('a gesture and new selections cancel deferred comparison and keep only the latest replacement', async () => {
+    const h = fixture(); await h.load();
+    const previous = h.children[0];
+    h.select(revision(12)); await h.runTimers();
+    await h.load(undefined, true, false);
+    assert.equal(h.captures.length, 2);
+    assert.equal(h.comparisons.length, 0, 'Capture yields before matching.');
+    h.options.onGeometryBusy(true);
+    assert.equal(h.timers.size, 0, 'The discarded iframe cannot keep its comparison task.');
+    h.select(revision(13)); await h.runTimers();
+    h.select(revision(14)); await h.runTimers();
+    assert.deepEqual(h.children, [previous]);
+    assert.equal(h.allFrames.length, 2, 'Never navigate to a queued selection during the gesture.');
+    h.options.onGeometryBusy(false); await h.load();
+    assert.equal(h.allFrames.length, 3);
+    assert.equal(h.comparisons.length, 1);
+    assert.equal(h.comparisons[0].before.revision.value, 11);
+    assert.equal(h.comparisons[0].after.revision.value, 14);
+    assert.equal(h.title, 'Date 14 — Author 14');
+});
+
+test('closing during a gesture cancels the queued navigation immediately', async () => {
+    const h = fixture({ visible: false });
+    h.options.onGeometryBusy(true);
+    h.options.onOpen();
+    assert.equal(h.allFrames.length, 0);
+    h.options.onClose();
+    h.options.onGeometryBusy(false);
+    assert.equal(h.allFrames.length, 0);
+    assert.equal(h.timers.size, 0);
+    h.options.onOpen(); await h.load();
+    assert.equal(h.last.state, 'ready');
+});
+
+test('an incomplete comparison snapshot keeps the scroll position and displays the replacement', async () => {
+    const h = fixture({ captureSkipped: (values) => values.revision.value === 12 });
+    await h.load();
+    const previous = h.children[0].contentDocument;
+    h.select(revision(12)); await h.runTimers(); await h.load();
+    assert.equal(h.last.state, 'ready');
+    const next = h.children[0].contentDocument;
+    assert.deepEqual(h.scrolls.slice(-2), [['remember', previous], ['restore', next, null]]);
 });
 
 test('changing only the From side or comparison mode does not reload the To preview', async () => {
@@ -497,6 +619,30 @@ test('a timed-out frame can be retried without accepting its stale load', async 
     assert.equal(h.children.length, 0);
     h.options.onRetry(); await h.load();
     assert.equal(h.last.state, 'ready');
+});
+
+test('a document that replaces a hidden candidate before load gets a fresh navigation timeout', async () => {
+    const h = fixture({ deferMatch: true });
+    await h.load();
+    const previous = h.children[0];
+    h.select(revision(12)); await h.runTimers(); await h.load();
+    const incoming = h.children[1], lateLoad = incoming.onload;
+    assert.equal(h.timers.size, 0, 'Matching a loaded document has no navigation deadline.');
+    incoming.contentDocument = {};
+    h.comparisons.at(-1).resolve(); await flush();
+    assert.deepEqual(h.children, [previous, incoming]);
+    assert.equal(h.last.state, 'loading');
+    await h.runTimers(30000);
+    assert.equal(h.last.state, 'error');
+    assert.equal(h.last.canRetry, true);
+    assert.deepEqual(h.children, [previous]);
+    assert.equal(h.title, 'Date 11 — Author 11');
+    lateLoad(); await flush();
+    assert.equal(h.last.state, 'error', 'A late load from the timed-out frame cannot replace the old one.');
+    h.options.onRetry(); await h.load();
+    h.comparisons.at(-1).resolve(); await flush();
+    assert.equal(h.last.state, 'ready');
+    assert.equal(h.title, 'Date 12 — Author 12');
 });
 
 for (const reason of ['selection', 'close', 'navigation', 'document replacement before load', 'follow disabled']) {

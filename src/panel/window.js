@@ -7,7 +7,7 @@ import { createPanelGeometry } from './geometry.js';
 // Bind the PHP-rendered panel. Never capture fields, fetch previews, acquire locks or control native saves.
 export function createPreviewPanel(strings, {
     postTitle = '', publicRedirect, inlineLauncher, nativeLauncher, canRememberVisibility = true,
-    onOpen, onClose, onRefresh, onRetry, beforeMove, afterMove, beforeViewportChange,
+    onOpen, onClose, onRefresh, onRetry, beforeMove, afterMove, beforeViewportChange, onGeometryBusy,
 }) {
     const mainWindow = window;
     const mainDocument = document;
@@ -87,6 +87,8 @@ export function createPreviewPanel(strings, {
         text: strings.loading, state: 'loading', hasPreview: false, canRetry: false, reason: '',
     };
     let launcherDragClick = false;
+    let finishDrag;
+    let geometryPaint;
     function setTitle(value) {
         // Plain text, not an editor field or a full-width focus/drag button.
         const title = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
@@ -414,12 +416,16 @@ export function createPreviewPanel(strings, {
             showWindowNotice(strings.fullscreenFailed);
         }
     }
-    mainDocument.addEventListener('fullscreenchange', syncControls);
+    mainDocument.addEventListener('fullscreenchange', () => {
+        finishDrag?.();
+        syncControls();
+    });
 
     // Move the visible panel with a compositor transform. Hidden-panel/launcher layout and resizing are batched.
     function geometryControl(control, resizing = false, edge) {
         const isLauncher = control === launcher;
         const isHeader = control === header;
+        const surface = isLauncher ? launcher : panel;
         const resizeEdge = () => edge || (geometry.anchor === 'left' ? 'ne' : 'nw');
         const fixed = () => pipWindow || (!isLauncher && geometry.expanded) || mainDocument.fullscreenElement === panel
             || (resizing && !usableEdge(resizeEdge()));
@@ -440,25 +446,37 @@ export function createPreviewPanel(strings, {
                 });
             } else draw();
         }
-        function finish() {
-            if (!drag) return;
+        function finish(event) {
+            if (!drag || (event && event.pointerId !== drag.pointer)) return;
             const { pointer, moved } = drag;
             drag = null;
+            finishDrag = undefined;
             mainWindow.cancelAnimationFrame(animation);
+            animation = undefined;
             if (control.hasPointerCapture(pointer)) control.releasePointerCapture(pointer);
-            panel.classList.remove('mtflpp-dragging');
-            control.classList.remove('mtflpp-edge-active');
-            mainDocument.documentElement.classList.remove('mtflpp-window-dragging');
-            mainDocument.documentElement.style.removeProperty('--mtflpp-drag-cursor');
+            if (moved) {
+                surface.classList.remove('mtflpp-dragging');
+                surface.style.removeProperty('--mtflpp-drag-cursor');
+                control.classList.remove('mtflpp-edge-active');
+            }
             draw();
             if (moved) {
                 if (isLauncher) launcherDragClick = true;
+                else if (onGeometryBusy) {
+                    // Let the committed position paint before any replacement iframe can navigate.
+                    geometryPaint = mainWindow.requestAnimationFrame(() => {
+                        geometryPaint = mainWindow.requestAnimationFrame(() => {
+                            geometryPaint = undefined;
+                            onGeometryBusy(false);
+                        });
+                    });
+                }
                 rememberLayout();
                 syncControls();
             }
         }
         control.addEventListener('pointerdown', (event) => {
-            if (event.button !== 0 || fixed()) return;
+            if (event.button !== 0 || finishDrag || fixed()) return;
             if (isHeader && event.target.closest('button, a, [role="button"]')) return;
             if (isLauncher) launcherDragClick = false;
             event.preventDefault();
@@ -467,25 +485,31 @@ export function createPreviewPanel(strings, {
             controls.closeMenu();
             drag = { ...startRect(), pointer: event.pointerId, pointerX: event.clientX, pointerY: event.clientY };
             control.setPointerCapture(event.pointerId);
+            finishDrag = finish;
         });
         control.addEventListener('pointermove', (event) => {
             if (!drag || drag.pointer !== event.pointerId) return;
             const dx = event.clientX - drag.pointerX;
             const dy = event.clientY - drag.pointerY;
-            if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-            drag.moved = true;
-            panel.classList.add('mtflpp-dragging');
-            if (resizing) control.classList.add('mtflpp-edge-active');
-            mainDocument.documentElement.style.setProperty(
-                '--mtflpp-drag-cursor', resizing ? mainWindow.getComputedStyle(control).cursor : 'grabbing'
-            );
-            mainDocument.documentElement.classList.add('mtflpp-window-dragging');
+            if (!drag.moved) {
+                if (Math.abs(dx) + Math.abs(dy) < 4) return;
+                drag.moved = true;
+                if (!isLauncher) {
+                    if (geometryPaint === undefined) onGeometryBusy?.(true);
+                    else {
+                        mainWindow.cancelAnimationFrame(geometryPaint);
+                        geometryPaint = undefined;
+                    }
+                }
+                surface.style.setProperty('--mtflpp-drag-cursor', resizing ? mainWindow.getComputedStyle(control).cursor : 'grabbing');
+                surface.classList.add('mtflpp-dragging');
+                if (resizing) control.classList.add('mtflpp-edge-active');
+            }
             if (resizing) geometry.resize(drag, resizeEdge(), dx, dy);
             else geometry.move(drag, dx, dy, isLauncher);
             if (!animation) animation = mainWindow.requestAnimationFrame(paint);
         });
         for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) control.addEventListener(event, finish);
-        mainWindow.addEventListener('blur', finish);
         if (isHeader || edge) return; // Pointer-only titlebar/edges add no extra keyboard stops.
         control.addEventListener('keydown', (event) => {
             const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
@@ -513,6 +537,7 @@ export function createPreviewPanel(strings, {
     if (!inlineLauncher) geometryControl(launcher);
     geometryControl(resize, true);
     for (const edge of resizeEdges) geometryControl(edge, true, edge.dataset.resizeEdge);
+    mainWindow.addEventListener('blur', () => finishDrag?.());
     // Viewport corrections are temporary, not new saved layout preferences.
     mainWindow.addEventListener('resize', draw);
     // On small screens the admin bar scrolls with the page instead of remaining fixed.
@@ -578,6 +603,7 @@ export function createPreviewPanel(strings, {
             detached.document.body.className = 'mtflpp-pip-document';
             detached.addEventListener('resize', responsiveViewport.layout);
             detached.addEventListener('pagehide', restore, { once: true });
+            finishDrag?.();
             pipWindow = detached;
             beforeMove();
             responsiveViewport.beforeMove();
@@ -608,6 +634,7 @@ export function createPreviewPanel(strings, {
     }
 
     function returnToEditor() {
+        finishDrag?.();
         controls.closeMenu();
         pipWindow?.close();
         if (mainDocument.fullscreenElement === panel) mainDocument.exitFullscreen().catch(() => {});
@@ -707,8 +734,9 @@ export function createPreviewPanel(strings, {
 
     return {
         // The coordinator owns frame contents; the panel owns their document and viewport geometry.
-        stage,
+        stage, canvas,
         canvasTarget: responsiveViewport.canvasTarget,
+        watchCanvasPan: responsiveViewport.watchCanvasPan,
         get visible() { return visible; },
         get followChanges() { return followChanges; },
         openFromLauncher,
@@ -722,6 +750,7 @@ export function createPreviewPanel(strings, {
         },
         setVisible(value) {
             if (!value) {
+                finishDrag?.();
                 controls.closeMenu();
                 windowNotice = '';
                 syncControls();

@@ -1,38 +1,46 @@
 // Scroll presentation is independent of comparison state and editor values.
 export function createPreviewScroll() {
-    let position = 0;
+    let position = { left: 0, top: 0 };
     let restoration = 0;
     let pendingViewport;
+    const offset = (win) => ({ left: win.scrollX, top: win.scrollY });
     return {
         remember(doc) {
-            try { if (doc) position = doc.defaultView.scrollY; }
+            try { if (doc) position = offset(doc.defaultView); }
             catch { /* Keep the last HTML offset if its document is no longer readable. */ }
         },
-        async restore(doc, element, canFollow = () => true, canvasTarget) {
+        watchInput(doc, canvas, controller) {
+            watchScrollInput(doc.defaultView, canvas, undefined, controller.signal, () => controller.abort());
+        },
+        async restore(doc, element, canFollow = () => true, { canvasTarget, waitForGeometry } = {}) {
             const version = ++restoration;
             try {
                 const frameWindow = doc.defaultView;
                 let followed;
-                frameWindow.scrollTo({ top: position, left: 0, behavior: 'instant' });
+                frameWindow.scrollTo({ ...position, behavior: 'instant' });
                 if (element?.ownerDocument === doc && canFollow()) {
+                    const { scrollX, scrollY } = frameWindow;
+                    const eligible = () => version === restoration && element.ownerDocument === doc && canFollow();
                     // Give normal frontend initialization one rendering opportunity before inspecting
                     // native hiding. This is bounded, not a readiness guarantee for lazy widgets.
                     const painted = await presentationFrame(frameWindow);
-                    if (version !== restoration || element.ownerDocument !== doc || !canFollow()) return;
-                    if (revealAncestors(element, () => version === restoration && canFollow())) {
+                    if (!await readyToReveal(() => eligible() && frameWindow.scrollX === scrollX && frameWindow.scrollY === scrollY,
+                        waitForGeometry)) return;
+                    if (revealAncestors(element, eligible)) {
                         // Flush immediate owner updates (including beforematch microtasks), not arbitrary
                         // transitions or lazy loading. One task, then one scroll; never retry activation.
                         await new Promise((resolve) => frameWindow.setTimeout(resolve, 0));
+                        if (!await readyToReveal(eligible, waitForGeometry)) return;
                     }
-                    if (version !== restoration || !canFollow()) return;
-                    const target = element.ownerDocument === doc ? visibleTarget(element) : null;
+                    if (!eligible()) return;
+                    const target = visibleTarget(element);
                     if (target) {
                         followChange(target, canvasTarget, painted);
                         // A broad ancestor is a fallback for the initial follow, not a breakpoint anchor.
                         if (element.contains(target)) followed = target;
                     }
                 }
-                position = frameWindow.scrollY;
+                position = offset(frameWindow);
                 return followed;
             } catch { /* Displaying native output does not depend on HTML enhancements. */ }
         },
@@ -79,7 +87,16 @@ function watchScrollInput(frameWindow, canvas, canvasWasPanned, signal, cancel) 
         for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) surface?.addEventListener(type, interrupt, options);
     }
     // Native scrollbar drags may not deliver a DOM pointer event. Ignore the camera's own scrolling.
-    canvas?.addEventListener('scroll', () => { if (canvasWasPanned?.()) cancel(); }, options);
+    if (canvasWasPanned) canvas?.addEventListener('scroll', () => { if (canvasWasPanned()) cancel(); }, options);
+}
+
+async function readyToReveal(canFollow, waitForGeometry) {
+    while (canFollow()) {
+        const waiting = waitForGeometry?.();
+        if (!waiting) return true;
+        await waiting;
+    }
+    return false;
 }
 
 async function keepTargetInView(target, canvasTarget, whenSettled, canFollow) {

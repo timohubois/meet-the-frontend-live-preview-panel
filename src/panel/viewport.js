@@ -26,6 +26,7 @@ export function createPreviewViewport(container, stage, dimensions, saved = {}, 
     const widthFirst = () => fit === 'width';
     let scale;
     let animation;
+    let panWatch;
     let removeResolutionListener;
     const motion = mainWindow.matchMedia('(prefers-reduced-motion: no-preference)');
 
@@ -61,6 +62,27 @@ export function createPreviewViewport(container, stage, dimensions, saved = {}, 
         canvas.tabIndex = navigable && overflow ? 0 : -1;
         canvas.scrollLeft = fit === 'custom' ? pan.x * scale : 0;
         canvas.scrollTop = navigable ? pan.y * scale : 0;
+        panWatch?.remember();
+    }
+
+    function watchCanvasPan(controller) {
+        const { signal } = controller;
+        let left = canvas.scrollLeft, top = canvas.scrollTop;
+        // A resize can clamp the offsets before ResizeObserver runs. Scroll extents can round fractions.
+        const clamped = (offset, expected, limit) => offset < expected && expected >= limit && Math.abs(offset - limit) < 1;
+        const unchanged = () => {
+            if (signal.aborted) return false;
+            const x = canvas.scrollLeft, y = canvas.scrollTop;
+            if ((x !== left && !clamped(x, left, canvas.scrollWidth - canvas.clientWidth))
+                || (y !== top && !clamped(y, top, canvas.scrollHeight - canvas.clientHeight))) controller.abort();
+            return !signal.aborted;
+        };
+        const watch = { unchanged, remember() { left = canvas.scrollLeft; top = canvas.scrollTop; } };
+        panWatch = watch;
+        // A native scrollbar can move without a DOM pointer or key event.
+        canvas.addEventListener('scroll', unchanged, { passive: true, signal });
+        signal.addEventListener('abort', () => { if (panWatch === watch) panWatch = undefined; }, { once: true });
+        return unchanged;
     }
 
     function stopAnimation() {
@@ -111,6 +133,8 @@ export function createPreviewViewport(container, stage, dimensions, saved = {}, 
     }
 
     function render(animate = false, resetPan = false) {
+        // Check for a user pan before writing a new position, not after the camera has moved.
+        panWatch?.unchanged();
         stopAnimation();
         const [width, height] = size();
         // Establish geometry even before the panel is measurable, so a loading page
@@ -167,6 +191,7 @@ export function createPreviewViewport(container, stage, dimensions, saved = {}, 
         paintFrame(from);
         const step = (now) => {
             if (animation !== current) return;
+            panWatch?.unchanged();
             const progress = Math.min(1, Math.max(0, (now - started) / 200));
             const eased = 1 - (1 - progress) ** 3;
             paintFrame(from + (target - from) * eased);
@@ -200,6 +225,7 @@ export function createPreviewViewport(container, stage, dimensions, saved = {}, 
         get dpr() { return pixelRatio(); },
         get orientation() { return orientations[device]; },
         canvasTarget,
+        watchCanvasPan,
         canvasWasPanned,
         whenSettled,
         finishMotion() { if (animation) layout(); },

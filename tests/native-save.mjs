@@ -10,6 +10,8 @@ const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve()
 async function fixture({ visible = true, pending = true } = {}) {
     const listeners = [], timers = new Map();
     let options, finishRequest, clears = 0, continued = 0, requests = 0, nextTimer = 0;
+    const navigations = [];
+    let now = 0;
     const form = {
         addEventListener: (type, callback) => listeners.push({ type, callback }),
         querySelector: () => ({ value: '' }),
@@ -17,15 +19,19 @@ async function fixture({ visible = true, pending = true } = {}) {
     };
     const view = {
         visible, report() {}, setTitle() {}, setVisible(value) { this.visible = value; },
+        stage: {
+            ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) },
+            append: (frame) => navigations.push(frame.src),
+        },
         clearPreview() { clears++; }, returnToEditor() {},
     };
     const nativeEditor = { idle: Promise.resolve(), saving: false, deferredSaves: new WeakSet() };
     const context = {
-        console, performance, URLSearchParams,
+        console, performance: { now: () => now }, URL, URLSearchParams, AbortController,
         document: { getElementById: (id) => id === 'post' ? form : null },
-        window: { isSecureContext: true, jQuery: () => ({ on() {} }), addEventListener() {} },
+        window: { location: { origin: 'https://site.test' }, isSecureContext: true, jQuery: () => ({ on() {} }), addEventListener() {} },
         navigator: { locks: { request: (name, options, callback) => callback({}) } },
-        setTimeout(callback) { timers.set(++nextTimer, callback); return nextTimer; },
+        setTimeout(callback, delay) { timers.set(++nextTimer, { callback, at: now + delay }); return nextTimer; },
         clearTimeout: (id) => timers.delete(id),
         FormData: class { *[Symbol.iterator]() { yield ['post_title', 'Unsaved title']; } },
         fetch: () => { requests++; return new Promise((resolve) => { finishRequest = resolve; }); },
@@ -37,14 +43,14 @@ async function fixture({ visible = true, pending = true } = {}) {
     };
     const initPreview = vm.runInNewContext(`${source}\ninitLivePreview`, context);
     initPreview({ available: true, base: 'base', endpoint: '/preview', strings: {} }, nativeEditor);
-    const finish = async () => {
-        finishRequest({ ok: false, json: async () => ({ code: 'mtflpp_preview_failed', message: 'Transient failure' }) });
+    const finish = async (url) => {
+        finishRequest({ ok: !!url, json: async () => url ? { url } : { code: 'mtflpp_preview_failed', message: 'Transient failure' } });
         await flush();
     };
     await flush();
     if (visible && !pending) await finish();
     return {
-        view, nativeEditor,
+        view, nativeEditor, options, navigations,
         get clears() { return clears; }, get continued() { return continued; }, get requests() { return requests; },
         click({ disabled = false, disabledClass = false, cancelled = false } = {}) {
             const control = {
@@ -67,7 +73,8 @@ async function fixture({ visible = true, pending = true } = {}) {
             for (const { type, callback } of listeners) if (type === 'input') callback({ target: { name: 'post_title' } });
         },
         async runTimers() {
-            for (const [id, callback] of [...timers]) { timers.delete(id); callback(); }
+            now += 275;
+            for (const [id, { callback, at }] of [...timers]) if (at <= now && timers.delete(id)) callback();
             await flush();
         },
         finish,
@@ -115,6 +122,41 @@ for (const action of ['click', 'submit']) {
         await h.close();
     });
 }
+
+test('edits during a gesture replace the interrupted URL and retries do not write again', async () => {
+    const h = await fixture();
+    const first = 'https://site.test/?mtflpp_token=first', latest = 'https://site.test/?mtflpp_token=latest';
+    await h.finish(first);
+    h.options.onGeometryBusy(true);
+    h.edit();
+    await h.runTimers();
+    assert.equal(h.requests, 2, 'The edit is allowed to prepare its own preview.');
+    await h.finish(latest);
+    assert.deepEqual(h.navigations, [first], 'No replacement navigates during the gesture.');
+    h.options.onGeometryBusy(false);
+    assert.deepEqual(h.navigations, [first, latest]);
+    h.options.onGeometryBusy(true);
+    h.options.onGeometryBusy(false);
+    assert.deepEqual(h.navigations, [first, latest, latest]);
+    assert.equal(h.requests, 2, 'Retry the frontend GET, not the editor write.');
+    await h.close();
+});
+
+test('native Save drains queued navigation without waiting for the geometry gesture', async () => {
+    const h = await fixture();
+    h.options.onGeometryBusy(true);
+    await h.finish('https://site.test/?mtflpp_token=queued');
+    assert.equal(h.requests, 1);
+    assert.deepEqual(h.navigations, []);
+    assert.equal(h.click().prevented, true, 'A refresh is still pending, but its write is complete.');
+    await flush();
+    assert.equal(h.continued, 1, 'Native Save proceeds before release.');
+    assert.equal(h.view.visible, true);
+    h.options.onGeometryBusy(false);
+    assert.deepEqual(h.navigations, [], 'The canceled URL cannot navigate after Save has started.');
+    assert.equal(h.requests, 1);
+    await h.close();
+});
 
 test('an already-cancelled Save is never intercepted or replayed', async () => {
     const h = await fixture();

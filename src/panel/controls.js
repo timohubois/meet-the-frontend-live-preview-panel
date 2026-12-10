@@ -21,6 +21,18 @@ export function createPreviewLauncher(container) {
     return button;
 }
 
+function sameProps(before, next, equal = Object.is) {
+    if (before === next) return true;
+    if (!before || !next) return false;
+    const keys = Object.keys(next);
+    return keys.length === Object.keys(before).length
+        && keys.every((key) => Object.hasOwn(before, key) && equal(before[key], next[key], key));
+}
+
+function sameControlProp(before, next, key) {
+    return key === 'empty' || key === 'notice' ? sameProps(before, next) : Object.is(before, next);
+}
+
 // Public WordPress UI only. The shell owns geometry, recovery decisions and preview state.
 export function createPreviewControls(panel, strings, callbacks) {
     const container = panel.querySelector('.mtflpp-controls');
@@ -330,6 +342,8 @@ export function createPreviewControls(panel, strings, callbacks) {
 
     return {
         update(next) {
+            // Repeated editor notifications can leave the rendered controls unchanged.
+            if (sameProps(state, next, sameControlProp)) return;
             const recoverZoomFocus = zoomOpen && !next.hasPreview
                 && panel.ownerDocument.activeElement?.closest('.mtflpp-zoom-popover');
             if (!next.hasPreview) zoomOpen = false;

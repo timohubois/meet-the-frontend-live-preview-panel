@@ -1,125 +1,146 @@
-import { containsEntry, contentSnapshot, entryText, normalizedText, sameRowPosition, sourceDocument, subtreeSnapshot } from './snapshot.js';
+import { candidateSteps } from './candidates.js';
+import { comparisonRoot, containsEntry, contentSnapshotSteps, entryText, normalizedText, sameRowPosition, sourceDocument, subtreeSnapshotSteps } from './snapshot.js';
 import { anchoredRowMove, createRowMoveVerifier, inputRowMove, resolvedRowMove } from './row-move.js';
 import { duplicateIds, markRowNavigationEchoes } from './row-navigation.js';
+import { finishWork, runWork } from './work.js';
 
 // Comparison state belongs to one preview owner. Visibility is supporting evidence, not scroll presentation.
-export function createPreviewComparison(excludedSelectors = [], resolveRenderedRegions) {
+export function createPreviewComparison(excludedSelectors = [], resolveRenderedRegions, { cooperative = false } = {}) {
     // PHP supplies the complete policy, including an intentional empty list.
     const selectors = Array.isArray(excludedSelectors) ? [...excludedSelectors] : [];
     const snapshots = new WeakMap();
+    const run = (steps, signal) => cooperative ? runWork(steps, signal) : finishWork(steps);
+
+    function* capture(doc, values, rowSubmission) {
+        try {
+            if (snapshots.has(doc)) return;
+            const source = sourceDocument(doc);
+            yield;
+            const clean = source ? yield* contentSnapshotSteps(source, doc, selectors) : null;
+            // Fragment targets must be unique across the document, not just the content root.
+            if (clean && !source.querySelector('base[href]')) clean.duplicateIds = duplicateIds(source);
+            const root = comparisonRoot(doc);
+            const dom = yield* contentSnapshotSteps(doc, doc, selectors, root);
+            if (root && (!root.isConnected || root.ownerDocument !== doc)) return;
+            snapshots.set(doc, {
+                source: clean, dom, values: values && structuredClone(values), rowSubmission: clean && rowSubmission,
+                sourceDocument: rowSubmission || Object.values(values ?? {}).some((hint) => hint?.acfPlainText) ? source : null,
+            });
+        } catch { /* An incomplete snapshot must not affect display or become a baseline. */ }
+    }
+
+    function* match(previous, next) {
+        try {
+            const before = snapshots.get(previous), after = snapshots.get(next);
+            if (!before || !after) return null;
+            return yield* findTarget(before, after, previous, next, selectors, resolveRenderedRegions);
+        } catch { return null; } // Optional comparison must never prevent displaying native output.
+    }
+
     return {
-        capture(doc, values, rowSubmission) {
-            try {
-                if (snapshots.has(doc)) return;
-                const source = sourceDocument(doc);
-                const sourceSnapshot = source ? contentSnapshot(source, doc, selectors) : null;
-                // Fragment targets must be unique across the document, not just the content root.
-                if (sourceSnapshot && !source.querySelector('base[href]')) sourceSnapshot.duplicateIds = duplicateIds(source);
-                snapshots.set(doc, {
-                    source: sourceSnapshot,
-                    dom: contentSnapshot(doc, doc, selectors),
-                    values: values && structuredClone(values),
-                    rowSubmission: sourceSnapshot && rowSubmission,
-                    sourceDocument: rowSubmission || Object.values(values ?? {}).some((hint) => hint?.acfPlainText) ? source : null,
-                });
-            } catch { /* An unreadable document must not block native output or scroll restoration. */ }
-        },
-        findChange(previous, next) {
-            try {
-                const before = snapshots.get(previous);
-                const after = snapshots.get(next);
-                if (!before || !after) return null;
-                const hints = inputChanges(before.values, after.values);
-                const edited = valuesChanged(before.values, after.values);
-                const captured = !!before.source && !!after.source;
-                const transition = !!before.source !== !!after.source;
-                const move = inputRowMove(before.values, after.values,
-                    captured && !edited && !inputOrderChanged(before.values, after.values));
-                if (resolveRenderedRegions && move && before.rowSubmission && after.rowSubmission) {
-                    try {
-                        const renderedRow = resolvedRowMove(before, after, move, previous, next, resolveRenderedRegions);
-                        if (renderedRow) return renderedRow;
-                    } catch { /* Optional render evidence cannot replace ordinary comparison when unreadable. */ }
-                }
-                const sourceChanges = captured ? changedCandidates(before.source, after.source, move, true) : [];
-                if (move?.boundaryGroups?.length) {
-                    const meaningful = sourceChanges.filter((item) => !item.referenceOnly);
-                    if (meaningful.length === 1 && meaningful[0].boundary) {
-                        return renderedBoundary(meaningful[0].boundary, after.source?.excluded);
-                    }
-                }
-                if (!transition && !edited && !move) {
-                    const region = galleryRegion(before, after);
-                    // A confirmed gallery edit with no safe target must not fall back to scrolling a slide.
-                    if (region !== undefined) return region;
-                }
-                const candidates = [
-                    ...sourceChanges.map((item) => ({ ...item, source: true })),
-                    ...changedCandidates(before.dom, after.dom, move),
-                ];
-                const rendered = new Map();
-                const evidenced = corroborateCandidates(candidates, hints).filter((item) => (!item.referenceOnly || item.input)
-                    && (!item.spacing || renderedSpacingChanged(item, rendered, after.dom?.excluded)));
-                // When source is available, a field change alone cannot confirm live text or styling.
-                // Keep conditional insertions/removals as a fallback when there is no source change.
-                const mayFollowConditionalContent = captured && edited && !evidenced.some((item) => item.source);
-                const eligible = evidenced.filter((item) => item.source || item.input || (!captured && !transition)
-                    || (mayFollowConditionalContent && (item.kind === 'insert' || item.kind === 'delete')));
-                const target = selectChange(eligible, {
-                    rowMove: !!move, excluded: after.source?.excluded ?? after.dom?.excluded,
-                    canFollowLiveReorder: !captured && (edited || inputOrderChanged(before.values, after.values)),
-                    canFollowLiveMove: !captured && !transition,
-                });
-                if (target) return target;
-                if (move?.groups.length && before.rowSubmission && after.rowSubmission) {
-                    return anchoredRowMove(before, after, move, previous, next, selectors, sourceChanges);
-                }
-                // A failed alignment may conceal an exact edit, but never override competing input evidence.
-                if (captured && !move && !eligible.some((item) => item.input)
-                    && !inputOrderChanged(before.values, after.values) && !rowOrderChanged(before, after)) {
-                    return exactTextEdit(before, after, previous, next, hints, sourceChanges, selectors);
-                }
-                return null;
-            } catch { return null; } // Optional comparison must never prevent displaying native output.
-        },
+        capture: (doc, values, rowSubmission, signal) => run(capture(doc, values, rowSubmission), signal),
+        findChange: (previous, next, signal) => run(match(previous, next), signal),
     };
 }
 
-function exactTextEdit(before, after, previous, next, [hint, ...otherHints], changes, selectors) {
+function* findTarget(before, after, previous, next, selectors, resolveRenderedRegions) {
+    const hints = yield* inputChanges(before.values, after.values);
+    const edited = valuesChanged(before.values, after.values);
+    const captured = !!before.source && !!after.source;
+    const transition = !!before.source !== !!after.source;
+    const move = inputRowMove(before.values, after.values,
+        captured && !edited && !inputOrderChanged(before.values, after.values));
+    if (resolveRenderedRegions && move && before.rowSubmission && after.rowSubmission) {
+        try {
+            const renderedRow = resolvedRowMove(before, after, move, previous, next, resolveRenderedRegions);
+            if (renderedRow) return renderedRow;
+        } catch { /* Optional render evidence cannot replace ordinary comparison when unreadable. */ }
+    }
+    yield;
+    const sourceChanges = captured ? yield* changedCandidates(before.source, after.source, move, true) : [];
+    if (move?.boundaryGroups?.length) {
+        const meaningful = sourceChanges.filter((item) => !item.referenceOnly);
+        if (meaningful.length === 1 && meaningful[0].boundary) {
+            return renderedBoundary(meaningful[0].boundary, after.source?.excluded);
+        }
+    }
+    if (!transition && !edited && !move) {
+        const region = yield* galleryRegion(before, after);
+        // A confirmed gallery edit with no safe target must not fall back to scrolling a slide.
+        if (region !== undefined) return region;
+    }
+    const domChanges = yield* changedCandidates(before.dom, after.dom, move);
+    const candidates = [...sourceChanges.map((item) => ({ ...item, source: true })), ...domChanges];
+    const rendered = new Map(), evidenced = [];
+    for (const item of yield* corroborateCandidates(candidates, hints)) {
+        yield;
+        if ((!item.referenceOnly || item.input) && (!item.spacing || renderedSpacingChanged(item, rendered, after.dom?.excluded))) {
+            evidenced.push(item);
+        }
+    }
+    // When source is available, a field change alone cannot confirm live text or styling.
+    // Keep conditional insertions/removals as a fallback when there is no source change.
+    const mayFollowConditionalContent = captured && edited && !evidenced.some((item) => item.source);
+    const eligible = evidenced.filter((item) => item.source || item.input || (!captured && !transition)
+        || (mayFollowConditionalContent && (item.kind === 'insert' || item.kind === 'delete')));
+    const target = yield* selectChange(eligible, {
+        rowMove: !!move, excluded: after.source?.excluded ?? after.dom?.excluded,
+        canFollowLiveReorder: !captured && (edited || inputOrderChanged(before.values, after.values)),
+        canFollowLiveMove: !captured && !transition,
+    });
+    if (target) return target;
+    if (move?.groups.length && before.rowSubmission && after.rowSubmission) {
+        return yield* anchoredRowMove(before, after, move, previous, next, selectors, sourceChanges);
+    }
+    // A failed alignment may conceal an exact edit, but never override competing input evidence.
+    if (captured && !move && !eligible.some((item) => item.input)
+        && !inputOrderChanged(before.values, after.values) && !rowOrderChanged(before, after)) {
+        return yield* exactTextEdit(before, after, previous, next, hints, sourceChanges, selectors);
+    }
+    return null;
+}
+
+function* exactTextEdit(before, after, previous, next, [hint, ...otherHints], changes, selectors) {
     if (!hint?.acfPlainText || otherHints.length || !hint.fullBefore || !hint.fullAfter
         || !changes.some((change) => change.unresolved) || changes.some((change) => change.regionChange === 'reorder')) return null;
     // A narrowed span can survive inside its replacement ("Service" → "Service team").
     // Check exact full values across both pages, but only choose a target inside the same changed range.
     const text = new Map();
-    function matches(entry, value) {
+    function* matches(entry, value) {
+        yield;
         if (!entry) return [];
-        const children = entry.children.flatMap((child) => matches(child, value));
+        const children = [];
+        for (const child of entry.children) children.push(...(yield* matches(child, value)));
         return children.length || normalizedText(entryText(entry, text)) !== value ? children : [entry];
     }
-    function witness({ source, dom, sourceDocument }, doc, value, other) {
+    function* witness({ source, dom, sourceDocument }, doc, value, other) {
         if (!dom || !sourceDocument?.body || !doc.body) return null;
-        const captured = contentSnapshot(sourceDocument, doc, selectors, sourceDocument.body)?.contentRoot;
-        const live = subtreeSnapshot(doc.body, dom.excluded);
-        const entries = matches(captured, value), onPage = matches(live, value);
-        if (entries.length !== 1 || onPage.length !== 1 || matches(captured, other).length || matches(live, other).length) return null;
-        const [entry] = matches(source.contentRoot, value), node = entry?.node;
+        const captured = (yield* contentSnapshotSteps(sourceDocument, doc, selectors, sourceDocument.body))?.contentRoot;
+        const live = yield* subtreeSnapshotSteps(doc.body, dom.excluded);
+        const entries = yield* matches(captured, value);
+        const onPage = yield* matches(live, value);
+        if (entries.length !== 1 || onPage.length !== 1
+            || (yield* matches(captured, other)).length || (yield* matches(live, other)).length) return null;
+        const [entry] = yield* matches(source.contentRoot, value);
+        const node = entry?.node;
         return node?.isConnected && node === onPage[0].node && node === entries[0].node ? entry : null;
     }
-    const old = witness(before, previous, hint.fullBefore, hint.fullAfter);
-    const current = witness(after, next, hint.fullAfter, hint.fullBefore);
+    const old = yield* witness(before, previous, hint.fullBefore, hint.fullAfter);
+    const current = yield* witness(after, next, hint.fullAfter, hint.fullBefore);
     const inRange = (entry, range) => range.some((root) => root === entry || containsEntry(root, entry));
     if (!old || !current || old.tag !== current.tag || !changes.some((change) => change.unresolved
         && inRange(old, change.oldRange) && inRange(current, change.newRange))) return null;
     return current.node;
 }
 
-function corroborateCandidates(candidates, hints) {
+function* corroborateCandidates(candidates, hints) {
     const text = new Map();
     const textOf = (entry) => entryText(entry, text);
     const corroborated = [];
     for (const candidate of candidates) {
+        yield;
         if (candidate.unresolved) {
-            for (const resolved of resolveRegion(candidate, hints, textOf)) corroborated.push(resolved);
+            for (const resolved of (yield* resolveRegion(candidate, hints, textOf))) corroborated.push(resolved);
         }
         // Input evidence belongs to a matching inserted sibling, not the entire range.
         // Without literal support, keep the range's existing structural target intact.
@@ -142,9 +163,10 @@ function corroborateCandidates(candidates, hints) {
 
 // Unaligned regions remain evidence, not an early veto. Unique input transitions
 // can identify a node inside them without inventing cross-response node identities.
-function resolveRegion(candidate, hints, textOf) {
+function* resolveRegion(candidate, hints, textOf) {
     const resolved = [];
     for (const hint of hints) {
+        yield;
         if (!hint.after || hint.type === 'spacing') continue;
         const oldMatches = matchingEntries(candidate.oldRange, hint.before, textOf, hint, true);
         const newMatches = matchingEntries(candidate.newRange, hint.after, textOf, hint, false);
@@ -173,10 +195,11 @@ function candidateScore({ input, kind }) {
     return kind === 'attributes' ? 1 : 2;
 }
 
-function selectChange(eligible, reorder) {
+function* selectChange(eligible, reorder) {
     const best = [];
     let strongest = 0;
     for (const item of eligible) {
+        yield;
         const score = candidateScore(item);
         if (score < strongest) continue;
         if (score > strongest) {
@@ -194,26 +217,39 @@ function selectChange(eligible, reorder) {
     if (best.some((item) => item.unresolved)) return identifyRegion(best, reorder);
     // A wrapper can echo its child's text transition. Keep the precise child and any
     // independent parent evidence, including attributes on the wrapper itself.
-    const precise = best.filter((item) => !item.input || item.kind === 'attributes' || item.directInput || !best.some((other) =>
-        other !== item && other.kind !== 'attributes' && item.matches?.length
-        && item.matches.every((hint) => other.matches?.includes(hint)) && containsEntry(item.after, other.after)));
+    const precise = [];
+    candidates: for (const item of best) {
+        yield;
+        if (item.input && item.kind !== 'attributes' && !item.directInput && item.matches?.length) {
+            for (let i = 0; i < best.length; i++) {
+                // One wrapper can have to compare with the whole tied set. Yield within that scan too.
+                if (i && i % 32 === 0) yield;
+                const other = best[i];
+                if (other !== item && other.kind !== 'attributes' && item.matches.every((hint) => other.matches?.includes(hint))
+                    && containsEntry(item.after, other.after)) continue candidates;
+            }
+        }
+        precise.push(item);
+    }
     // Source and DOM can nominate the same live element. Deletions use their surviving
     // boundary, not the common parent, so separate deletion ranges remain separate.
-    const seen = new Map();
-    const unique = precise.filter((item) => {
+    const seen = new Map(), unique = [];
+    for (const item of precise) {
+        yield;
         const { after, boundaryIndex, kind } = item;
         const siblings = after.children;
         const atEnd = kind === 'delete' && boundaryIndex === siblings.length;
         const boundary = kind === 'delete' ? siblings[atEnd ? boundaryIndex - 1 : boundaryIndex] ?? after : after;
         const node = boundary.node;
-        if (!node) return true;
-        const kinds = seen.get(node) || new Set();
-        const key = atEnd ? 'delete-last' : kind;
-        if (kinds.has(key)) return false;
-        kinds.add(key);
-        seen.set(node, kinds);
-        return true;
-    });
+        if (node) {
+            const kinds = seen.get(node) || new Set();
+            const key = atEnd ? 'delete-last' : kind;
+            if (kinds.has(key)) continue;
+            kinds.add(key);
+            seen.set(node, kinds);
+        }
+        unique.push(item);
+    }
     // Visibility must not turn equally corroborated, different elements into a winner.
     if (corroborated && seen.size > 1) return null;
     return identifyElement(unique);
@@ -344,11 +380,11 @@ function galleryChange(before, after) {
     return { oldCount: previous.length, matches };
 }
 
-function galleryRegion(before, after) {
+function* galleryRegion(before, after) {
     const change = galleryChange(before.values, after.values);
     if (!change) return;
     const previous = before.source ?? before.dom, next = after.source ?? after.dom;
-    const tracks = galleryTracks(previous, next, change);
+    const tracks = yield* galleryTracks(previous, next, change);
     if (!tracks?.length) return;
     const lists = tracks.map((track) => track.after);
     let [region] = lists;
@@ -434,16 +470,18 @@ function liveGalleryTracks(snapshot, tracks, trackKey, imagesKey) {
     return visit(snapshot) && !lists.size;
 }
 
-function galleryTracks(before, after, { oldCount, matches }) {
+function* galleryTracks(before, after, { oldCount, matches }) {
     const tracks = [];
     function sameEntry(a, b) {
         return a.signature === b.signature && a.presentation === b.presentation;
     }
-    function sameSubtree(a, b) {
-        return sameEntry(a, b) && a.rawText === b.rawText && a.children.length === b.children.length
-            && a.children.every((child, i) => sameSubtree(child, b.children[i]));
+    function* sameSubtree(a, b) {
+        yield;
+        if (!sameEntry(a, b) || a.rawText !== b.rawText || a.children.length !== b.children.length) return false;
+        for (const [i, child] of a.children.entries()) if (!(yield* sameSubtree(child, b.children[i]))) return false;
+        return true;
     }
-    function matchesChange(a, b) {
+    function* matchesChange(a, b) {
         // Template indentation between items can grow or shrink with the number of items.
         if (a.children.length !== oldCount || b.children.length !== matches.length
             || (a.rawText !== b.rawText && (a.text || b.text))) return false;
@@ -452,20 +490,24 @@ function galleryTracks(before, after, { oldCount, matches }) {
         const before = original.map(galleryImageKey), after = current.map(galleryImageKey);
         const known = new Set(before);
         if (known.size !== before.length || new Set(after).size !== after.length
-            || (before.length === after.length && before.every((key, i) => key === after[i]))
-            || !matches.every((from, to) => from === undefined ? !known.has(after[to])
-                : before[from] === after[to] && sameSubtree(a.children[from], b.children[to]))) return false;
+            || (before.length === after.length && before.every((key, i) => key === after[i]))) return false;
+        for (const [to, from] of matches.entries()) {
+            if (from === undefined ? known.has(after[to])
+                : before[from] !== after[to] || !(yield* sameSubtree(a.children[from], b.children[to]))) return false;
+        }
         tracks.push({ before: a, after: b, original, current });
         return true;
     }
-    function compare(a, b) {
+    function* compare(a, b) {
+        yield;
         if (!sameEntry(a, b)) return false;
-        if (matchesChange(a, b)) return true;
-        return a.rawText === b.rawText && a.children.length === b.children.length
-            && a.children.every((child, i) => compare(child, b.children[i]));
+        if (yield* matchesChange(a, b)) return true;
+        if (a.rawText !== b.rawText || a.children.length !== b.children.length) return false;
+        for (const [i, child] of a.children.entries()) if (!(yield* compare(child, b.children[i]))) return false;
+        return true;
     }
     // Pair wrappers by position only when the observable changes all agree with the submitted edit.
-    return before && after && compare(before, after) ? tracks : null;
+    return before && after && (yield* compare(before, after)) ? tracks : null;
 }
 
 function galleryImages(list) {
@@ -482,226 +524,11 @@ function galleryImageKey(image) {
     return JSON.stringify(image.media.slice(0, 2));
 }
 
-function replacesFormFields(before, after) {
-    function fieldNames(groups) {
-        const names = new Set();
-        function collect(entry) {
-            if (['input', 'select', 'textarea'].includes(entry.tag)) {
-                const name = entry.attributes.find(([key]) => key === 'name')?.[1];
-                const type = entry.attributes.find(([key]) => key === 'type')?.[1]?.toLowerCase();
-                if (!name || (entry.tag === 'input' && type === 'hidden')) return false;
-                names.add(name);
-                return true;
-            }
-            let found = false;
-            for (const child of entry.children) if (collect(child)) found = true;
-            return found;
-        }
-        // Standalone copy in the range can be independent of the field replacement.
-        return groups.every(collect) ? names : null;
-    }
-    const oldNames = fieldNames(before), newNames = fieldNames(after);
-    // A native form provides a boundary for a change in both directions, not for label edits
-    // or changes to generated IDs, actions and hidden metadata alone.
-    return oldNames && newNames && [...oldNames].some((name) => !newNames.has(name))
-        && [...newNames].some((name) => !oldNames.has(name));
-}
-
-function couldBeSeparateReplacements(before, after) {
-    if (before.length < 2 || after.length < 2) return false;
-    const oldSubtrees = before.filter((entry) => entry.children.length).length;
-    const newSubtrees = after.filter((entry) => entry.children.length).length;
-    // Neither a run of leaves nor several separate subtrees establishes a single replacement.
-    if ((!oldSubtrees && !newSubtrees) || (oldSubtrees > 1 && newSubtrees > 1)) return true;
-    // Even a mixed range can contain independent edits to siblings with the same element types.
-    const counts = new Map();
-    for (const { tag } of after) counts.set(tag, (counts.get(tag) || 0) + 1);
-    let matches = 0;
-    for (const { tag } of before) {
-        const available = counts.get(tag);
-        if (!available) continue;
-        if (++matches === 2) return true;
-        counts.set(tag, available - 1);
-    }
-    return false;
-}
-
-function changedCandidates(previous, next, move, cleanSource = false) {
-    const identities = new Map(), keys = new Map(), presentationKeys = new Map(), exactKeys = new Map(), candidates = [];
-    function intern(value) {
-        const signature = JSON.stringify(value);
-        if (!identities.has(signature)) identities.set(signature, identities.size + 1);
-        return identities.get(signature);
-    }
-    function identify(entry) {
-        if (!entry) return 0;
-        const key = intern([entry.signature, entry.children.map(identify)]);
-        keys.set(entry, key);
-        presentationKeys.set(entry, intern([key, entry.presentation,
-            entry.children.map((child) => presentationKeys.get(child))]));
-        exactKeys.set(entry, intern([key, entry.presentation, entry.references,
-            entry.children.map((child) => exactKeys.get(child))]));
-        return key;
-    }
-    function presentationKey(entry) {
-        // Row verification can resample a live subtree after the two snapshots have been indexed.
-        if (!presentationKeys.has(entry)) identify(entry);
-        return presentationKeys.get(entry);
-    }
-    identify(previous);
-    identify(next);
-    const contentKey = (entry) => keys.get(entry);
-    const verifyRowMove = createRowMoveVerifier(previous, next, move, { cleanSource, presentationKey });
-    function childIdentity(entry) {
-        const id = entry.attributes.find(([name]) => name === 'id')?.[1];
-        return id ? `${entry.tag} ${id}` : undefined;
-    }
-    function collectionKey(entry) {
-        if (entry.children.length < 2) return;
-        // The same members can identify an anonymous sibling collection across a reorder.
-        return intern(['collection', entry.signature, entry.children.map(contentKey).sort((a, b) => a - b)]);
-    }
-    function positions(entries, keyOf) {
-        const result = new Map();
-        entries.forEach((entry, index) => {
-            const key = keyOf(entry);
-            if (key !== undefined) result.set(key, result.has(key) ? -1 : index);
-        });
-        return result;
-    }
-    function compare(before, after) {
-        if (!before || !after) return;
-        if (before.signature !== after.signature) candidates.push({ kind: 'content', before, after });
-        else if (before.rawText !== after.rawText) candidates.push({ kind: 'content', before, after, spacing: true });
-        const referenceOnly = before.presentation === after.presentation;
-        if (!referenceOnly || before.references !== after.references) {
-            candidates.push({ kind: 'attributes', before, after, referenceOnly });
-        }
-        // A sole child can only align with its counterpart. Leaves need no sibling indexes.
-        if (before.children.length === after.children.length && before.children.length < 2) {
-            if (before.children.length) compare(before.children[0], after.children[0]);
-        } else align(before.children, after.children, before, after);
-    }
-    function align(before, after, oldParent, parent) {
-        const local = parent.parent && oldParent.parent && parent.tag === oldParent.tag;
-        const oldPositions = positions(before, contentKey), newPositions = positions(after, contentKey);
-        let oldIds, newIds, oldCollections, newCollections;
-        const oldAttributes = new Set(before.flatMap((entry) => [presentationKeys.get(entry), exactKeys.get(entry)]));
-        const newAttributes = new Set(after.flatMap((entry) => [presentationKeys.get(entry), exactKeys.get(entry)]));
-        function corresponds(old, next, index) {
-            const a = index.get(old), b = index.get(next);
-            // Equal content cannot establish an attribute transition when either unchanged
-            // subtree survives elsewhere among these siblings. Let normal alignment resolve it.
-            return a === b || (!newAttributes.has(a) && !oldAttributes.has(b));
-        }
-        function aligned(old, next) {
-            // Reference churn must not mask a presentation permutation; preserved references
-            // still matter when the authored change itself concerns an identity or association.
-            return keys.get(old) === keys.get(next) && corresponds(old, next, presentationKeys)
-                && corresponds(old, next, exactKeys);
-        }
-        function unresolved(oldStart, oldEnd, newStart, newEnd, reason, row) {
-            const oldRange = before.slice(oldStart, oldEnd), newRange = after.slice(newStart, newEnd);
-            const replaced = reason === 'replacement' && local
-                && oldRange.some((entry) => !newPositions.has(keys.get(entry)))
-                && newRange.some((entry) => !oldPositions.has(keys.get(entry)))
-                && (!couldBeSeparateReplacements(oldRange, newRange)
-                    || (parent.tag === 'form' && replacesFormFields(oldRange, newRange)));
-            const regionChange = local && (reason === 'reorder' || replaced) ? reason : undefined;
-            candidates.push({ kind: 'region', after: parent, unresolved: true,
-                regionChange, oldRange, newRange, moved: row?.moved, boundary: row?.boundary,
-                unchangedRows: row?.moved && row.pairs.every(([old, next]) => presentationKey(old) === presentationKey(next)) });
-        }
-        function repeatedContent(entry) {
-            const key = contentKey(entry);
-            return oldPositions.get(key) === -1 || newPositions.get(key) === -1;
-        }
-        function reordered(oldStart, oldEnd, newStart, newEnd) {
-            const length = oldEnd - oldStart;
-            if (length < 2 || length !== newEnd - newStart) return false;
-            const counts = new Map();
-            let moved = false;
-            for (let index = 0; index < length; index++) {
-                const old = keys.get(before[oldStart + index]), next = keys.get(after[newStart + index]);
-                moved ||= old !== next;
-                counts.set(old, (counts.get(old) || 0) + 1);
-                counts.set(next, (counts.get(next) || 0) - 1);
-            }
-            return moved && [...counts.values()].every((count) => count === 0);
-        }
-        function findAnchors(oldStart, oldEnd, newStart, newEnd, oldIndex, newIndex, keyOf) {
-            const anchors = [];
-            for (let index = oldStart; index < oldEnd; index++) {
-                const key = keyOf(before[index]), match = newIndex.get(key);
-                if (oldIndex.get(key) !== index || match === undefined || match < newStart || match >= newEnd) continue;
-                if (anchors.length && match <= anchors[anchors.length - 1][1]) return null;
-                anchors.push([index, match]);
-            }
-            return anchors;
-        }
-        function range(oldStart, oldEnd, newStart, newEnd) {
-            while (oldStart < oldEnd && newStart < newEnd
-                && aligned(before[oldStart], after[newStart])) {
-                compare(before[oldStart], after[newStart]);
-                oldStart++; newStart++;
-            }
-            while (oldStart < oldEnd && newStart < newEnd
-                && aligned(before[oldEnd - 1], after[newEnd - 1])) {
-                oldEnd--; newEnd--;
-                compare(before[oldEnd], after[newEnd]);
-            }
-            if (oldStart === oldEnd && newStart === newEnd) return;
-            if (oldStart === oldEnd || newStart === newEnd) {
-                const deleted = newStart === newEnd;
-                const changed = deleted ? before.slice(oldStart, oldEnd) : after.slice(newStart, newEnd);
-                const boundary = deleted ? [after[newStart - 1], after[newStart]] : [before[oldStart - 1], before[oldStart]];
-                if (changed.some((entry) => boundary.some((neighbor) => neighbor && keys.get(neighbor) === keys.get(entry)))) {
-                    unresolved(oldStart, oldEnd, newStart, newEnd);
-                } else if (deleted) {
-                    candidates.push({ kind: 'delete', after: parent, removed: changed,
-                        boundaryIndex: newStart });
-                } else candidates.push({ kind: 'insert', after: changed[0], added: changed });
-                return;
-            }
-            if (oldEnd - oldStart === 1 && newEnd - newStart === 1) {
-                compare(before[oldStart], after[newStart]);
-                return;
-            }
-            // Compare order before choosing anchors so a move is not split into an insertion and a deletion.
-            const row = verifyRowMove?.(before.slice(oldStart, oldEnd), after.slice(newStart, newEnd), aligned, repeatedContent);
-            if (row || (local && reordered(oldStart, oldEnd, newStart, newEnd))) {
-                if (row?.boundary) for (const [a, b] of row.pairs) compare(a, b);
-                unresolved(oldStart, oldEnd, newStart, newEnd, 'reorder', row);
-                return;
-            }
-            let anchors = findAnchors(oldStart, oldEnd, newStart, newEnd, oldPositions, newPositions, contentKey);
-            if (anchors?.length === 0) {
-                // Stable sibling IDs can separate changed containers with no unchanged content between them.
-                oldIds ??= positions(before, childIdentity);
-                newIds ??= positions(after, childIdentity);
-                anchors = findAnchors(oldStart, oldEnd, newStart, newEnd, oldIds, newIds, childIdentity);
-            }
-            if (anchors?.length === 0) {
-                oldCollections ??= positions(before, collectionKey);
-                newCollections ??= positions(after, collectionKey);
-                anchors = findAnchors(oldStart, oldEnd, newStart, newEnd, oldCollections, newCollections, collectionKey);
-            }
-            if (!anchors?.length) {
-                unresolved(oldStart, oldEnd, newStart, newEnd, anchors ? 'replacement' : undefined);
-                return;
-            }
-            anchors.push([oldEnd, newEnd]);
-            for (const [oldIndex, newIndex] of anchors) {
-                range(oldStart, oldIndex, newStart, newIndex);
-                if (oldIndex < oldEnd) compare(before[oldIndex], after[newIndex]);
-                oldStart = oldIndex + 1;
-                newStart = newIndex + 1;
-            }
-        }
-        range(0, before.length, 0, after.length);
-    }
-    compare(previous, next);
-    if (cleanSource) markRowNavigationEchoes(candidates, previous, next);
+function* changedCandidates(previous, next, move, cleanSource = false) {
+    const rowVerifier = move && ((presentationKey) =>
+        createRowMoveVerifier(previous, next, move, { cleanSource, presentationKey }));
+    const candidates = yield* candidateSteps(previous, next, rowVerifier);
+    if (cleanSource && move) markRowNavigationEchoes(candidates, previous, next);
     return candidates;
 }
 
@@ -796,10 +623,11 @@ function rowOrderChanged(before, after) {
     return old.length !== next.length || old.some((name, i) => name !== next[i]);
 }
 
-function inputChanges(before, after) {
+function* inputChanges(before, after) {
     if (!before || !after) return [];
     const changes = [];
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        yield;
         const old = Object.hasOwn(before, key) ? before[key] : { type: after[key]?.type, value: '' };
         const next = Object.hasOwn(after, key) ? after[key] : { type: before[key]?.type, value: '' };
         if (old.type !== next.type || !['text', 'html'].includes(next.type)
@@ -809,8 +637,8 @@ function inputChanges(before, after) {
             oldDoc = old.type === 'html' ? new DOMParser().parseFromString(old.value, 'text/html') : null;
             newDoc = next.type === 'html' ? new DOMParser().parseFromString(next.value, 'text/html') : null;
         } catch { continue; } // Restrictive Trusted Types must not veto otherwise usable rendered evidence.
-        const oldContent = oldDoc ? contentSnapshot(oldDoc, oldDoc, [], oldDoc.body) : null;
-        const newContent = newDoc ? contentSnapshot(newDoc, newDoc, [], newDoc.body) : null;
+        const oldContent = oldDoc ? yield* contentSnapshotSteps(oldDoc, oldDoc, [], oldDoc.body) : null;
+        const newContent = newDoc ? yield* contentSnapshotSteps(newDoc, newDoc, [], newDoc.body) : null;
         const oldText = oldDoc ? entryText(oldContent) : old.value;
         const newText = newDoc ? entryText(newContent) : next.value;
         const a = normalizedText(oldText), b = normalizedText(newText);
@@ -823,7 +651,8 @@ function inputChanges(before, after) {
         }
         if (!oldContent || !newContent || (a !== b && !spacingOnly(oldText, newText))) continue;
         // Reuse structural comparison for spacing and markup intent rather than searching raw HTML.
-        for (const change of changedCandidates(oldContent, newContent)) {
+        for (const change of (yield* changedCandidates(oldContent, newContent))) {
+            yield;
             if (change.spacing) {
                 const hint = entrySpacingTransition(change);
                 if (hint) changes.push(hint);
