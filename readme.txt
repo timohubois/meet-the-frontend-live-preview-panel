@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: preview, live preview, block editor
 Requires at least: 6.9
 Tested up to: 7.2
-Stable tag: 1.4.3
+Stable tag: 1.4.4
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -112,6 +112,13 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 8. Keep the preview in a separate Picture-in-Picture window where supported.
 
 == Changelog ==
+
+= 1.4.4 =
+
+* Keep the live preview running in the original tab when another tab can’t safely take over. An out-of-date Block Editor tab can reload and switch only when it has no unsaved changes.
+* Open saved Classic Editor drafts in the panel without creating a revision. Wait for ACF fields to finish loading and preserve the current post context when checking for changes.
+* Follow reordered inline text and changes inside wrappers removed by frontend scripts. Keep the current scroll position when an overlay blocks the change, and speed up comparisons on large pages.
+* Keep the panel’s preferred size valid when the browser shrinks during a resize. Make panel messages clearer about switching tabs, edit locks, and the editor’s separate Preview action.
 
 = 1.4.3 =
 
