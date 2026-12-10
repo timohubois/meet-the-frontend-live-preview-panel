@@ -272,26 +272,27 @@ export function createPreviewControls(panel, strings, callbacks) {
         return h(Placeholder, {
             className: 'mtflpp-placeholder',
             'data-empty-icon': empty.icon,
-            'data-loading-copy': empty.loadingCopy || undefined,
+            'data-loading-copy': empty.loadingCopy,
+            'data-dot-grid': empty.dotGrid || undefined,
             icon: icons[empty.icon],
             label: h('h3', { className: 'mtflpp-empty-title', tabIndex: -1, 'data-action': 'empty-title' }, empty.heading),
             instructions: empty.loadingCopy ? undefined : empty.description,
         },
-        // Keep one stable description for assistive tech; Placeholder would announce changing instructions.
+        // Changing copy is decorative; preserve the preview's stable description for assistive tech.
         empty.loadingCopy && h(Fragment, null,
-            h('span', { className: 'mtflpp-sr-only' }, empty.description),
-            h('div', { className: 'mtflpp-loading-lines', 'aria-hidden': true },
+            empty.description && h('span', { className: 'mtflpp-sr-only' }, empty.description),
+            h('div', { key: empty.loadingCopy, className: 'mtflpp-loading-lines', 'aria-hidden': true },
                 ...loadingLines.map((line, index) =>
                     h('span', { key: index, style: { '--mtflpp-line-index': index } }, line)),
             ),
         ),
+        empty.note && h('p', { className: 'mtflpp-empty-note' }, empty.note),
         empty.retry && h(Button, {
             key: 'retry', variant: 'primary', disabled: empty.disabled, onClick: callbacks.retry, 'data-action': 'retry',
         }, empty.action),
         empty.close && h(Button, {
             key: 'close', variant: 'secondary', onClick: callbacks.close, 'data-action': 'close',
         }, strings.close),
-        empty.note && h('p', { className: 'mtflpp-empty-note' }, empty.note),
         );
     }
 
@@ -357,12 +358,17 @@ export function createPreviewControls(panel, strings, callbacks) {
             const recoverZoomFocus = zoomOpen && !next.hasPreview
                 && panel.ownerDocument.activeElement?.closest('.mtflpp-zoom-popover');
             if (!next.hasPreview) zoomOpen = false;
-            if (next.empty?.loadingCopy && !state?.empty?.loadingCopy) {
-                // Pick a fresh order for each load, without resetting the fades during incidental renders.
-                loadingLines = [strings.loadingScene, strings.loadingHeadings, strings.loadingPixels,
-                    strings.loadingLayouts, strings.loadingStyles, strings.loadingMargins];
-                for (let index = loadingLines.length - 1; index > 1; index--) {
-                    const swap = 1 + Math.floor(Math.random() * index);
+            const copy = next.empty?.loadingCopy;
+            if (copy && copy !== state?.empty?.loadingCopy) {
+                // Shuffle on entry, not during incidental renders, and keep the preview opener fixed.
+                const fixed = copy === 'preview' ? 1 : 0;
+                loadingLines = fixed
+                    ? [strings.loadingScene, strings.loadingHeadings, strings.loadingPixels,
+                        strings.loadingLayouts, strings.loadingStyles, strings.loadingMargins]
+                    : [strings.waitingChair, strings.waitingNotebook, strings.waitingPencil,
+                        strings.waitingWorkspace, strings.waitingCables, strings.waitingTools];
+                for (let index = loadingLines.length - 1; index > fixed; index--) {
+                    const swap = fixed + Math.floor(Math.random() * (index - fixed + 1));
                     [loadingLines[index], loadingLines[swap]] = [loadingLines[swap], loadingLines[index]];
                 }
             }

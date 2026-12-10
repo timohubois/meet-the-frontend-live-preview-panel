@@ -2,6 +2,9 @@ import { guardPreviewInputs, submittedValues } from './preview-inputs.js';
 import { setupClassicEditorAcf } from '../compatibility/acf-editor.js';
 import { addRowMarkers, requestRowMarkers, resolveRowRegions } from '../preview/row-evidence.js';
 import { createLivePreview } from '../preview/live-preview.js';
+import { shouldOpenPreviewPanel } from '../panel/window.js';
+
+const slowEditorDelay = 2800;
 
 // Classic fields and native form controls stay outside the shared preview lifecycle.
 export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupError) {
@@ -80,8 +83,9 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         if (config.previewRowEvidence) addRowMarkers(displayValues, result.rowMarkers);
         return { url: result.url, comparisonValues: displayValues, rowSubmission, stillMatches };
     };
-    let preview, mountFrame, nativePreviewError;
+    let preview, mountFrame, waitingPanelTimer, nativePreviewError;
     function stopWaitingToMount() {
+        clearTimeout(waitingPanelTimer);
         if (mountFrame !== undefined) window.cancelAnimationFrame(mountFrame);
         mountFrame = undefined;
         inlineLauncher?.removeEventListener('click', openWhileWaiting);
@@ -115,6 +119,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         nativeEditor.notReadyState = 'input-wait';
         if (!preview) {
             if (becameReady) {
+                clearTimeout(waitingPanelTimer);
                 // Yield one paint to the initialized editor before mounting the panel.
                 mountFrame = window.requestAnimationFrame(() => {
                     mountFrame = window.requestAnimationFrame(() => {
@@ -236,8 +241,18 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     form.addEventListener('submit', onSaveSubmit, true);
     changed();
     if (nativeEditor.ready || inputs.error) mountPreview();
-    else if (inlineLauncher) {
-        inlineLauncher.disabled = false;
-        inlineLauncher.addEventListener('click', openWhileWaiting);
+    else {
+        if (inlineLauncher) {
+            inlineLauncher.disabled = false;
+            inlineLauncher.addEventListener('click', openWhileWaiting);
+        }
+        // Only a slow startup needs the waiting screen. Do not mount a remembered-closed panel.
+        waitingPanelTimer = setTimeout(() => {
+            try {
+                if (shouldOpenPreviewPanel()) mountPreview();
+            } catch (error) {
+                onStartupError(error);
+            }
+        }, slowEditorDelay);
     }
 }
