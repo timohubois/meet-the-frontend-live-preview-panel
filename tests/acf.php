@@ -118,6 +118,35 @@ try {
         'post_title' => 'MTFLPP ACF preview fixture',
     ], true);
     $check(!is_wp_error($postId) && $postId > 0, 'Could not create a fixture page.');
+
+    // The initial editor fingerprint can load a repeater and its fields before native meta boxes render.
+    $loadHook = 'acf/load_field/key=field_mtflpp_acf_test_row';
+    $loaded = false;
+    $wrapPost = static function (array $field) use ($postId, &$loaded): array {
+        $loaded = true;
+        $GLOBALS['post'] = (object) ['ID' => $postId];
+        return $field;
+    };
+    $hadPost = array_key_exists('post', $GLOBALS);
+    $originalPost = $GLOBALS['post'] ?? null;
+    $editorPost = get_post($postId);
+    $GLOBALS['post'] = $editorPost;
+    add_filter($loadHook, $wrapPost);
+    try {
+        // Seed the reference directly so the native ACF save API doesn't load the field first.
+        update_post_meta($postId, '_mtflpp_acf_test_rows', 'field_mtflpp_acf_test_rows');
+        $live->fingerprint($postId);
+        $check($loaded, 'Fingerprinting must still use native ACF field loading.');
+        $check($GLOBALS['post'] === $editorPost, 'Fingerprinting must leave the native editor post in place.');
+    } finally {
+        remove_filter($loadHook, $wrapPost);
+        if ($hadPost) {
+            $GLOBALS['post'] = $originalPost;
+        } else {
+            unset($GLOBALS['post']);
+        }
+    }
+
     update_field('field_mtflpp_acf_test_text', 'Saved text', $postId);
     update_field('field_mtflpp_acf_test_rows', [['text' => 'First row'], ['text' => 'Second row']], $postId);
     update_field('field_mtflpp_acf_group', [
