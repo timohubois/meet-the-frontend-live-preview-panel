@@ -34,11 +34,8 @@ export function createPreviewScroll() {
                     }
                     if (!eligible()) return;
                     const target = visibleTarget(element);
-                    if (target) {
-                        followChange(target, canvasTarget, painted);
-                        // A broad ancestor is a fallback for the initial follow, not a breakpoint anchor.
-                        if (element.contains(target)) followed = target;
-                    }
+                    // A broad ancestor is a fallback for the initial follow, not a breakpoint anchor.
+                    if (target && followChange(target, canvasTarget, painted) && element.contains(target)) followed = target;
                 }
                 position = offset(frameWindow);
                 return followed;
@@ -52,7 +49,7 @@ export function createPreviewScroll() {
                 if (!target.isConnected || !canFollow()) return;
                 if (!continuing) {
                     const presentation = viewportTarget(target, canvasTarget);
-                    if (!canvasFragment(presentation, canvasTarget)?.visible) return;
+                    if (!presentation?.band || !canvasFragment(presentation, canvasTarget)?.visible) return;
                 }
                 const controller = new AbortController();
                 const request = {
@@ -112,11 +109,11 @@ async function keepTargetInView(target, canvasTarget, whenSettled, canFollow) {
         // Also respect new page scroll offsets during the camera wait (e.g. a native scrollbar drag).
         if (!canFollow() || win.scrollX !== scrollX || win.scrollY !== scrollY) return;
         let presentation = viewportTarget(target, canvasTarget);
-        if (presentation && !presentation.rects.length) {
-            revealChange(target, { behavior: 'instant', header: presentation.header });
+        if (presentation?.band && !presentation.rects.length) {
+            revealChange(target, presentation.band, { behavior: 'instant' });
             presentation = viewportTarget(target, canvasTarget);
         }
-        canvasFragment(presentation, canvasTarget)?.reveal();
+        if (presentation?.band) canvasFragment(presentation, canvasTarget)?.reveal();
     } catch { /* The same element or iframe may no longer be available. */ }
 }
 
@@ -247,43 +244,104 @@ function hasScrollInsets(scrollport, target, axis) {
 }
 
 function viewportTarget(target, canvasTarget, forRefresh = false) {
-    // No presentation means scrolling cannot expose the target; no rects means it is off-screen.
     const bounds = targetBounds(target, forRefresh);
     if (!bounds?.clipped) return;
     const { clipped, extent } = bounds;
     const { ownerDocument: doc } = target;
-    const root = doc.documentElement;
-    clipped.left = Math.max(root.clientLeft, clipped.left);
-    clipped.right = Math.min(root.clientLeft + root.clientWidth, clipped.right);
-    clipped.top = Math.max(0, clipped.top);
-    clipped.bottom = Math.min(root.clientHeight, clipped.bottom);
-    if (clipped.right <= clipped.left) return { rects: [] };
+    const { clientLeft, clientWidth, clientHeight } = doc.documentElement;
+    const viewport = { left: clientLeft, right: clientLeft + clientWidth, top: 0, bottom: clientHeight };
+    if (!hasArea(viewport)) return;
+    // A native modal makes the rest of the document inert, regardless of its backdrop's paint.
+    if (doc.defaultView.CSS.supports('selector(:modal)') && doc.querySelector(':modal') && !target.closest(':modal')) return;
+    const visible = intersect(clipped, viewport);
+    const inViewport = hasArea(visible);
+    let rects = inViewport ? [visible] : [];
+    if (visible.right <= visible.left) return { rects, extent, band: viewport, inViewport };
 
-    // Prefer the part of the target under the panel, but keep a horizontal sample
-    // even when reflow moved it vertically off-screen and it needs scroll clearance.
-    const projection = canvasTarget?.({ ...clipped, top: 0, bottom: root.clientHeight });
-    const x = projection?.visibleCenterX ?? (clipped.left + clipped.right) / 2;
-    const header = visibleHeaderAt(target, x);
-    if (clipped.bottom <= clipped.top) return { rects: [], header: header?.bottom };
-    const presentation = { rects: [clipped], inViewport: true, extent };
-    if (!header) return presentation;
-    const overlap = {
-        left: Math.max(clipped.left, header.left), right: Math.min(clipped.right, header.right),
-        top: Math.max(clipped.top, header.top), bottom: Math.min(clipped.bottom, header.bottom),
-    };
-    // A target stacked above the header is still visible. Only subtract a header
-    // we can actually hit in the area where it overlaps the target.
-    if (!hasArea(overlap) || !header.node.contains(doc.elementFromPoint(x, (overlap.top + overlap.bottom) / 2))) {
-        return presentation;
+    // Probe the portion of the target the canvas shows, even when it is off-screen vertically.
+    const projection = canvasTarget?.({ ...visible, top: 0, bottom: clientHeight });
+    const x = projection?.visibleCenterX ?? (visible.left + visible.right) / 2;
+    const covers = [];
+    for (const [node, box] of positionedCoversAt(target, x, clientHeight, inViewport ? visible : null)) {
+        const overlap = intersect(visible, box);
+        // A surface may hit in an exposed area but be below this target in the stacking order.
+        if (hasArea(overlap) && !node.contains(doc.elementFromPoint(x, (overlap.top + overlap.bottom) / 2))) continue;
+        covers.push({ node, box });
+        if (hasArea(overlap)) rects = rects.flatMap((rect) => subtractRect(rect, box));
     }
-    const rects = [
-        { ...clipped, top: overlap.bottom },
-        { ...clipped, bottom: overlap.top },
-        { ...overlap, left: clipped.left, right: overlap.left },
-        { ...overlap, left: overlap.right, right: clipped.right },
+    if (!covers.length) return { rects, extent, band: viewport, inViewport };
+
+    // A useful landing area needs at least one line of a tall edit, or the whole of a smaller one.
+    // Use the target's typography rather than a fixed percentage of the viewport.
+    const { lineHeight, fontSize } = doc.defaultView.getComputedStyle(target);
+    const usefulHeight = Math.min(extent.y, parseFloat(lineHeight) || parseFloat(fontSize) || extent.y);
+    const bandFor = (surfaces) => chooseBand(surfaces.map(({ box }) => box), clientHeight,
+        extent.y, usefulHeight, inViewport ? clipped.top : undefined);
+    let band = bandFor(covers);
+    if (!band && !inViewport) {
+        // A fixed background can fill the current viewport while its own section is on screen.
+        // Don't let a section-local layer veto following an edit outside that section.
+        band = bandFor(covers.filter(({ node, box }) => !isSectionBackdrop(node, box, target, clipped, viewport)));
+    }
+    return { rects, extent, band, inViewport };
+}
+
+function isSectionBackdrop(node, box, target, targetRect, viewport) {
+    const win = node.ownerDocument.defaultView;
+    const style = win.getComputedStyle(node);
+    if (style.position !== 'fixed' || parseFloat(style.zIndex) > 0) return false;
+    // An explicitly modal layer is not a background, even if hosted inside a section.
+    if (node.closest('[aria-modal="true"]') || node.querySelector('[aria-modal="true"]')) return false;
+    const surface = intersect(box, viewport);
+    for (let parent = node.parentElement; parent && !parent.contains(target); parent = parent.parentElement) {
+        const { position, overflowX, overflowY, zIndex } = win.getComputedStyle(parent);
+        if (position === 'fixed' || position === 'sticky' || parseFloat(zIndex) > 0) return false;
+        if (position === 'absolute' || (overflowX === 'visible' && overflowY === 'visible')) continue;
+        const section = parent.getBoundingClientRect();
+        if ((section.bottom <= targetRect.top || section.top >= targetRect.bottom)
+            && section.top <= surface.top && section.bottom >= surface.bottom
+            && section.left <= surface.left && section.right >= surface.right) return true;
+    }
+    return false;
+}
+
+function intersect(a, b) {
+    return {
+        left: Math.max(a.left, b.left), right: Math.min(a.right, b.right),
+        top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom),
+    };
+}
+
+function subtractRect(rect, cover) {
+    const overlap = intersect(rect, cover);
+    if (!hasArea(overlap)) return [rect];
+    return [
+        { ...rect, top: overlap.bottom },
+        { ...rect, bottom: overlap.top },
+        { ...overlap, left: rect.left, right: overlap.left },
+        { ...overlap, left: overlap.right, right: rect.right },
     ].filter(hasArea);
-    if (!rects.length && header.bottom >= root.clientHeight && header.top <= 0) return;
-    return { rects, inViewport: true, extent, header: header.bottom };
+}
+
+// Find contiguous vertical space, not a nominal header height. Overlapping and adjacent
+// surfaces leave no band between them. Prefer a full fit, then a useful partial view.
+function chooseBand(covers, height, targetHeight, usefulHeight, targetTop) {
+    const bands = [];
+    let top = 0;
+    for (const cover of covers.sort((a, b) => a.top - b.top)) {
+        const bottom = Math.min(cover.top, height);
+        if (bottom > top) bands.push({ top, bottom });
+        top = Math.max(top, cover.bottom);
+    }
+    if (top < height) bands.push({ top, bottom: height });
+    const size = ({ top, bottom }) => bottom - top;
+    const fits = bands.filter((band) => size(band) >= targetHeight);
+    if (fits.length && targetTop !== undefined) {
+        const distance = ({ top, bottom }) => Math.max(top - targetTop, targetTop + targetHeight - bottom, 0);
+        return fits.reduce((nearest, band) => distance(band) < distance(nearest) ? band : nearest);
+    }
+    const largest = bands.reduce((best, band) => !best || size(band) > size(best) ? band : best, undefined);
+    return largest && size(largest) >= usefulHeight ? largest : undefined;
 }
 
 function hasArea({ left, right, top, bottom }) {
@@ -349,68 +407,59 @@ function followChange(target, canvasTarget, painted) {
     const win = target.ownerDocument.defaultView;
     const behavior = painted && !win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant';
     const presentation = viewportTarget(target, canvasTarget, true);
-    if (!presentation?.inViewport) {
-        revealChange(target, { behavior });
-        return;
-    }
-    const { rects, extent, header = 0 } = presentation;
-    const root = target.ownerDocument.documentElement;
-    const requiredWidth = Math.min(extent.x, root.clientWidth);
-    const requiredHeight = Math.min(extent.y, root.clientHeight - header);
+    if (!presentation?.band) return false;
+    const { rects, extent, band, inViewport } = presentation;
+    const requiredWidth = Math.min(extent.x, target.ownerDocument.documentElement.clientWidth);
+    const requiredHeight = Math.min(extent.y, band.bottom - band.top);
     // A large target can already fill the usable viewport. Tolerate subpixel clipping.
     if (rects.some((rect) => rect.right - rect.left >= requiredWidth - 1
         && rect.bottom - rect.top >= requiredHeight - 1)) {
         // In cropped zoom modes the page can already show the edit while the panel still clips it.
         if (canvasTarget) canvasFragment(presentation, canvasTarget)?.reveal(behavior);
-        return;
-    }
-    revealChange(target, { behavior, nearest: true, header });
+    } else revealChange(target, band, { behavior, nearest: inViewport });
+    return true;
 }
 
 // Decide clearance up front: at most one native scroll, with no delayed adjustment or scroll listeners.
-function revealChange(target, { behavior, header = visibleHeaderBottom(target), nearest = false }) {
-    const doc = target.ownerDocument;
-    const win = doc.defaultView;
-    if (nearest && !header) {
+function revealChange(target, band, { behavior, nearest = false }) {
+    const { ownerDocument: doc } = target;
+    const root = doc.documentElement;
+    const viewportHeight = root.clientHeight;
+    if (nearest && band.top === 0 && band.bottom === viewportHeight) {
         target.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' });
         return;
     }
-    const margin = win.getComputedStyle(target).scrollMarginTop;
-    const root = doc.documentElement;
-    const viewportHeight = root.clientHeight;
+    const win = doc.defaultView;
+    const style = win.getComputedStyle(target);
+    const { scrollMarginTop, scrollMarginBottom } = style;
+    const marginTop = parseFloat(scrollMarginTop), marginBottom = parseFloat(scrollMarginBottom);
     const padding = win.getComputedStyle(root);
-    const paddingTop = scrollPaddingPixels(padding.scrollPaddingTop, viewportHeight);
-    const paddingBottom = scrollPaddingPixels(padding.scrollPaddingBottom, viewportHeight);
+    const horizontal = padding.writingMode === 'horizontal-tb';
+    const authorTop = scrollPaddingPixels(padding.scrollPaddingTop, viewportHeight);
+    const authorBottom = scrollPaddingPixels(padding.scrollPaddingBottom, viewportHeight);
+    // Root padding keeps clearance out of nested scrollports. Author margins and padding already contribute.
+    const top = horizontal && band.top > 0 && authorTop !== null
+        ? Math.max(authorTop, band.top - marginTop) : authorTop;
+    const bottom = horizontal && band.bottom < viewportHeight && authorBottom !== null
+        ? Math.max(authorBottom, viewportHeight - band.bottom - marginBottom) : authorBottom;
     let originalRoot, originalTarget;
     try {
         let block = nearest ? 'nearest' : 'start';
-        if (nearest) {
-            // Clear the page header without imposing its height on inner scrollports.
-            const neededPadding = header - parseFloat(margin);
-            if (paddingTop !== null && neededPadding > paddingTop) {
-                originalRoot = root.getAttribute('style');
-                root.style.setProperty('scroll-padding-top', `${neededPadding}px`, 'important');
-            }
-        } else {
-            // Site padding and margin already contribute to clearance; do not add header height twice.
-            const clearance = header > 0 && paddingTop !== null ? `max(${margin}, ${header - paddingTop}px)` : margin;
+        let bias = 0;
+        if (!nearest) {
             originalTarget = target.getAttribute('style');
-            target.style.setProperty('scroll-margin-top', `calc(${clearance} + 1lh)`, 'important');
-        }
-        // Leave CSS math to native scrolling: unknown padding conservatively keeps the beginning visible.
-        if (!nearest && paddingTop !== null && paddingBottom !== null) {
-            const offsets = win.getComputedStyle(target);
-            const availableHeight = viewportHeight - paddingTop - paddingBottom
-                - parseFloat(offsets.scrollMarginTop) - parseFloat(offsets.scrollMarginBottom);
-            const freeHeight = availableHeight - target.getBoundingClientRect().height;
-            if (freeHeight >= 0) block = 'center';
-            if (freeHeight > 0 && padding.writingMode === 'horizontal-tb') {
-                // Bias the viewport's center toward its upper third without clipping the target.
-                // Apply the bias to the root so nested scrollports retain their own alignment.
-                const bias = Math.min(availableHeight / 3, freeHeight);
-                originalRoot = root.getAttribute('style');
-                root.style.setProperty('scroll-padding-bottom', `${paddingBottom + bias}px`, 'important');
+            target.style.setProperty('scroll-margin-top', `calc(${scrollMarginTop} + 1lh)`, 'important');
+            if (top !== null && bottom !== null) {
+                const availableHeight = viewportHeight - top - bottom - parseFloat(style.scrollMarginTop) - marginBottom;
+                const freeHeight = availableHeight - target.getBoundingClientRect().height;
+                if (freeHeight >= 0) block = 'center';
+                if (freeHeight > 0 && horizontal) bias = Math.min(availableHeight / 3, freeHeight);
             }
+        }
+        if (top > authorTop || bottom > authorBottom || bias > 0) {
+            originalRoot = root.getAttribute('style');
+            if (top > authorTop) root.style.setProperty('scroll-padding-top', `${top}px`, 'important');
+            if (bottom > authorBottom || bias > 0) root.style.setProperty('scroll-padding-bottom', `${bottom + bias}px`, 'important');
         }
         target.scrollIntoView({ behavior, block, inline: 'nearest' });
     } finally {
@@ -431,20 +480,47 @@ function scrollPaddingPixels(value, height) {
     return Number.isFinite(length) ? length * (value.endsWith('%') ? height / 100 : 1) : null;
 }
 
-function visibleHeaderBottom(target) {
-    const rect = target.getBoundingClientRect();
-    return visibleHeaderAt(target, rect.left + rect.width / 2)?.bottom ?? 0;
-}
-
-// Sample the viewport's top edge for a currently visible fixed/stuck header, not future header states.
-function visibleHeaderAt(target, x) {
+// Probe the edges, typical landing positions, the visible target and just past any
+// discovered surfaces. Bounded hit testing is a layout estimate, not pixel occlusion.
+function positionedCoversAt(target, x, height, visible) {
+    const probe = new Set([0.5, height - 0.5, height / 3, height / 2, height * 2 / 3]);
+    if (visible) probe.add((visible.top + visible.bottom) / 2);
+    const surfaces = new Map();
+    const clear = [];
     const doc = target.ownerDocument;
-    for (let node = doc.elementFromPoint(x, 1); node && !node.contains(target); node = node.parentElement) {
-        const style = doc.defaultView.getComputedStyle(node);
-        if (style.position !== 'fixed' && style.position !== 'sticky') continue;
-        // Transparent headers can still win hit testing, but do not obscure the target.
-        if (style.opacity === '0' || !isVisible(node, { visibilityProperty: true, opacityProperty: true })) continue;
-        const { left, right, top, bottom } = node.getBoundingClientRect();
-        if (style.position === 'fixed' || top <= parseFloat(style.top) + 1) return { node, left, right, top, bottom };
+    let remaining = 12;
+    for (const y of probe) {
+        if (y < 0 || y >= height) continue;
+        if (remaining-- === 0) break;
+        const hit = doc.elementFromPoint(x, y);
+        if (!hit) continue;
+        let covered = false;
+        for (let node = hit; node && !node.contains(target); node = node.parentElement) {
+            if (target.contains(node)) break;
+            const style = doc.defaultView.getComputedStyle(node);
+            if (style.position !== 'fixed' && style.position !== 'sticky') continue;
+            if (style.pointerEvents === 'none' || style.opacity === '0'
+                || !isVisible(node, { visibilityProperty: true, opacityProperty: true })) continue;
+            const { left, right, top, bottom } = node.getBoundingClientRect();
+            if (x < left || x >= right || y < top || y >= bottom) continue;
+            if (style.position === 'sticky') {
+                const topInset = style.top === 'auto' ? null : scrollPaddingPixels(style.top, height);
+                const bottomInset = style.bottom === 'auto' ? null : scrollPaddingPixels(style.bottom, height);
+                const stuckAtTop = topInset !== null && top <= topInset + 1;
+                const stuckAtBottom = bottomInset !== null && bottom >= height - bottomInset - 1;
+                if (!stuckAtTop && !stuckAtBottom) continue;
+            }
+            if (!surfaces.has(node)) {
+                surfaces.set(node, { left, right, top, bottom });
+                probe.add(top - 0.5);
+                probe.add(bottom + 0.5);
+            }
+            covered = true;
+            break;
+        }
+        if (!covered) clear.push(y);
     }
+    // Off-screen, a bounding box alone cannot prove a cover is in front of the page.
+    // If ordinary content wins a hit inside it, don't reserve that box as scroll clearance.
+    return [...surfaces].filter(([, { top, bottom }]) => visible || !clear.some((y) => y > top + 1 && y < bottom - 1));
 }
