@@ -97,7 +97,10 @@ try {
     $previewChildren = ['post_parent' => $draft, 'post_type' => 'revision', 'post_status' => 'mtflpp-preview'];
     $beforeCheck = get_children($previewChildren);
     $response = $send($eligibility, ['base' => $base], null, 'GET');
-    $check($response->get_status() === 200 && $response->get_data() === ['eligible' => true], 'A fresh tab is eligible.');
+    $check(
+        $response->get_status() === 200 && $response->get_data() === ['eligible' => true],
+        'A fresh tab is eligible.'
+    );
     $check($response->get_headers()['Cache-Control'] === 'no-store', 'Eligibility is never reusable from cache.');
     $check(
         $beforeCheck === get_children($previewChildren)
@@ -110,9 +113,15 @@ try {
         && $response->get_data()['data']['stale'] === true,
         'An older editor baseline is not eligible.'
     );
-    $check($send($eligibility, ['base' => $base], null, 'GET', 'invalid')->get_status() === 403, 'An eligibility request needs a valid nonce.');
+    $check(
+        $send($eligibility, ['base' => $base], null, 'GET', 'invalid')->get_status() === 403,
+        'An eligibility request needs a valid nonce.'
+    );
     wp_set_current_user($subscriber);
-    $check($send($eligibility, ['base' => $base], null, 'GET')->get_status() === 403, 'Eligibility requires permission to edit the post.');
+    $check(
+        $send($eligibility, ['base' => $base], null, 'GET')->get_status() === 403,
+        'Eligibility requires permission to edit the post.'
+    );
     wp_set_current_user($admin);
     $preview = $send($previewRoute, [
         'base' => $base, 'post_title' => 'Unsaved title',
