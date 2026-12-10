@@ -92,32 +92,46 @@ async function browserTests() {
             scheduler.yield = yieldTask;
         }
     });
-    await check('ambiguity scoring yields inside a large set of equally supported changes', async (scrolling, doc) => {
-        const repeated = (edited) => Array.from({ length: 128 }, (_, i) =>
+    await check('ambiguity scoring does not compare unrelated locations pairwise', async (scrolling, doc) => {
+        const size = 128;
+        const repeated = (edited) => Array.from({ length: size }, (_, i) =>
             `<div id="item-${i}">${edited ? 'Omega<span></span>' : '<span>Alpha</span>'}</div>`).join('');
         const previous = await doc(repeated(false)), next = await doc(repeated(true));
         const comparison = createPreviewComparison(defaults, undefined, { cooperative: true });
         await comparison.capture(previous, { copy: { type: 'text', value: 'Alpha' } });
         await comparison.capture(next, { copy: { type: 'text', value: 'Omega' } });
-        const includes = Array.prototype.includes, now = performance.now, yieldTask = scheduler.yield;
-        let checks = 0, last = 0, largest = 0;
-        const record = () => { largest = Math.max(largest, checks - last); last = checks; };
-        // Count hint-to-hint comparisons as simulated time, independent of CPU speed.
+        const includes = Array.prototype.includes;
+        let checks = 0;
+        // Count evidence comparisons instead of timing a particular machine.
         Array.prototype.includes = function(value, ...args) {
             if (value?.fullBefore === 'Alpha' && value.fullAfter === 'Omega') checks++;
             return includes.call(this, value, ...args);
         };
-        performance.now = () => checks / 64;
-        scheduler.yield = () => { record(); return yieldTask.call(scheduler); };
         try {
             equal(await comparison.findChange(previous, next), null, 'Tied locations still preserve scroll position.');
-            record();
-            if (largest > 512) throw new Error(`Scoring made ${largest} hint comparisons without yielding.`);
-        } finally {
-            Array.prototype.includes = includes;
-            performance.now = now;
-            scheduler.yield = yieldTask;
-        }
+            if (checks > 4 * size) throw new Error(`Scoring made ${checks} evidence comparisons for ${size} siblings.`);
+        } finally { Array.prototype.includes = includes; }
+    });
+    await check('excluded widgets do not enumerate descendants during DOM capture', async (frame, doc) => {
+        const previous = await doc('<nav><div>Old navigation</div></nav><p>Old copy</p>');
+        const next = await doc('<nav><div>New navigation</div></nav><p>New copy</p>');
+        let visits = 0;
+        const widgetContent = next.querySelector('nav > div');
+        const closest = widgetContent.closest;
+        widgetContent.closest = function (...args) { visits++; return closest.apply(this, args); };
+        frame.capture(previous);
+        frame.capture(next);
+        equal(visits, 0, 'Skip the entire excluded subtree, not just its root.');
+        equal(frame.comparison.findChange(previous, next), next.querySelector('p'), 'Capture following siblings normally.');
+    });
+    for (const captured of [false, true]) await check(`direct text can move across an unchanged inline child, captured=${captured}`, async (frame, doc) => {
+        const previous = await doc('<p>First <em>second</em></p>', { captured });
+        const next = await doc('<p><em>second</em>First </p>', { captured });
+        equal(frame.findTarget(previous, next), next.querySelector('p'), 'Moving text changes the reading order.');
+        const withSpace = await doc('<p><em>second</em> First</p>', { captured });
+        equal(frame.findTarget(previous, withSpace), withSpace.querySelector('p'), 'Moving the separating space is not a spacing-only change.');
+        const unchanged = await doc('<p>First <!-- incidental comment --><em>second</em></p>', { captured });
+        equal(frame.findTarget(previous, unchanged), null, 'A non-rendered comment does not move the text.');
     });
     for (const replaceRoot of [false, true]) await check(`a capture survives frontend ${replaceRoot ? 'root replacement' : 'widget removal'} between slices`, async (scrolling, doc) => {
         const body = (text) => `<p>Unchanged sibling</p><p id="edited">${text}</p>`;
@@ -2170,6 +2184,21 @@ async function browserTests() {
         frame.comparison.capture(after);
         equal(frame.comparison.findChange(before, after), after.querySelector('aside > #moved'), 'Do not lose source/live correspondence when reducing to one element.');
     });
+    await check('a removed source wrapper cannot hide a still-mapped child', async (frame, doc) => {
+        const options = { captured: true, beforeMain: '<style>details:not([open]) #moved { visibility:hidden }</style>' };
+        const before = await doc('<details><summary>More</summary></details>' + section('Last'), options);
+        const after = await doc('<details><summary>More</summary></details>'
+            + '<section id="wrapper"><h2 id="moved">Inserted</h2></section>' + section('Last'), options);
+        frame.capture(before);
+        frame.capture(after);
+        const child = after.querySelector('#moved');
+        after.querySelector('details').append(child);
+        after.querySelector('#wrapper').remove();
+        const target = frame.comparison.findChange(before, after);
+        equal(target, child, 'Use the connected child, not its detached former parent.');
+        await frame.scrolling.restore(after, target);
+        equal(after.querySelector('details').open, true, 'The independently mapped change can still be revealed.');
+    });
     for (const captured of [false, true]) {
         await check(`native reveal preserves comparison identity and frozen snapshots, captured=${captured}`, async (frame, doc) => {
             const markup = (text) => `${content()}<details><summary>Disclosure</summary><section hidden="until-found"><p id="native">${text}</p></section></details><p>End</p>`;
@@ -2664,6 +2693,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 651, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 655, virtualTimeBudget: 60000,
     });
 });

@@ -62,13 +62,23 @@ final class LivePreview
 
     public function registerRoutes(): void
     {
-        register_rest_route('meet-the-frontend-live-preview-panel/v1', '/posts/(?P<id>\d+)/preview', [
+        $sourceArgs = [
+            'id' => ['type' => 'integer', 'minimum' => 1, 'required' => true],
+            'base' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$', 'required' => true],
+        ];
+        $namespace = 'meet-the-frontend-live-preview-panel/v1';
+        $route = '/posts/(?P<id>\d+)/preview';
+        register_rest_route($namespace, $route . '/eligibility', [
+            'methods' => WP_REST_Server::READABLE,
+            'permission_callback' => [$this, 'canPreparePreview'],
+            'callback' => [$this, 'checkEligibility'],
+            'args' => $sourceArgs,
+        ]);
+        register_rest_route($namespace, $route, [
             'methods' => WP_REST_Server::CREATABLE,
             'permission_callback' => [$this, 'canPreparePreview'],
             'callback' => [$this, 'preparePreview'],
-            'args' => [
-                'id' => ['type' => 'integer', 'minimum' => 1, 'required' => true],
-                'base' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$', 'required' => true],
+            'args' => $sourceArgs + [
                 'post_title' => ['type' => 'string'],
                 'content' => ['type' => 'string'],
                 'excerpt' => ['type' => 'string'],
@@ -406,15 +416,32 @@ final class LivePreview
         return $result;
     }
 
+    private function previewNonceError(WP_REST_Request $request): ?WP_Error
+    {
+        if (wp_verify_nonce((string) $request->get_header('X-WP-Nonce'), 'wp_rest')) {
+            return null;
+        }
+        return new WP_Error(
+            'mtflpp_invalid_nonce',
+            __('This preview has expired.', 'meet-the-frontend-live-preview-panel'),
+            ['status' => 403]
+        );
+    }
+
+    public function checkEligibility(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        // No revision or lock is created by this check. The write still validates both conditions again.
+        return $this->previewNonceError($request)
+            ?? $this->previewSourceError((int) $request['id'], $request['base'])
+            ?? new WP_REST_Response(['eligible' => true], 200, ['Cache-Control' => 'no-store']);
+    }
+
     public function preparePreview(WP_REST_Request $request): WP_REST_Response|WP_Error
     {
         // Editor writes require their REST nonce, including internal or alternative-auth requests.
-        if (!wp_verify_nonce((string) $request->get_header('X-WP-Nonce'), 'wp_rest')) {
-            return new WP_Error(
-                'mtflpp_invalid_nonce',
-                __('This preview has expired.', 'meet-the-frontend-live-preview-panel'),
-                ['status' => 403]
-            );
+        $nonceError = $this->previewNonceError($request);
+        if ($nonceError) {
+            return $nonceError;
         }
         $httpPost = $this->httpPostRequests[$request] ?? null;
         if ($httpPost === false) {
@@ -440,6 +467,7 @@ final class LivePreview
         }
 
         // An internal dispatch can have no file params while its caller still has uploaded files.
+        // phpcs:ignore WordPress.Security.NonceVerification.Missing -- previewNonceError() verified this REST request above.
         $originalFiles = $_FILES;
         self::$preparingPreview = true;
         $_FILES = [];
@@ -452,32 +480,42 @@ final class LivePreview
         }
     }
 
-    private function preparePreviewWrite(WP_REST_Request $request): WP_REST_Response|WP_Error
+    private function previewSourceError(int $postId, string $base): ?WP_Error
     {
-        $postId = (int) $request['id'];
-        $post = get_post($postId);
-        $input = $request->get_params();
-
         require_once ABSPATH . 'wp-admin/includes/post.php';
 
         if (wp_check_post_lock($postId)) {
             return new WP_Error(
                 'mtflpp_post_locked',
                 __(
-                    'Another user is editing this post. Take over editing to continue.',
+                    'Someone else is editing this post.',
                     'meet-the-frontend-live-preview-panel'
                 ),
                 ['status' => 409]
             );
         }
-        $base = $input['base'];
-        if (!$post || !$this->isAvailable($post) || !hash_equals($base, $this->fingerprint($postId))) {
+        $post = get_post($postId);
+        $available = $post && $this->isAvailable($post);
+        if (!$available || !hash_equals($base, $this->fingerprint($postId))) {
             return new WP_Error(
                 'mtflpp_preview_conflict',
                 self::conflictMessage(),
-                ['status' => 409]
+                ['status' => 409, 'stale' => $available]
             );
         }
+        return null;
+    }
+
+    private function preparePreviewWrite(WP_REST_Request $request): WP_REST_Response|WP_Error
+    {
+        $postId = (int) $request['id'];
+        $input = $request->get_params();
+        $base = $input['base'];
+        $error = $this->previewSourceError($postId, $base);
+        if ($error) {
+            return $error;
+        }
+        $post = get_post($postId);
         $fields = $this->previewFields($post, $input);
         if (is_wp_error($fields)) {
             return $fields;

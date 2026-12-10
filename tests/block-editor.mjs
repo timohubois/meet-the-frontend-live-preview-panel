@@ -35,6 +35,7 @@ function fixture({ ready = true, loaded = true, available = true, route = '/wp/v
         getEditedPostAttribute: (name) => state[name],
         getEditedPostContent: () => { calls.contentReads++; return state.content ?? state.savedContent; },
         isSavingPost: () => state.saving,
+        isEditedPostDirty: () => state.dirty ?? false,
         isPreviewingPost: () => state.previewing,
     };
     const config = {
@@ -71,7 +72,8 @@ function fixture({ ready = true, loaded = true, available = true, route = '/wp/v
             '@wordpress/api-fetch': { default: apiFetch },
             '@wordpress/data': { select: (store) => store === 'yoast-seo/editor' ? (state.yoastAvailable ? {
                 getPostId: () => state.yoastPostId, getPrimaryTaxonomyId: (name) => state.primary[name],
-            } : undefined) : selectors, subscribe: (callback) => { subscription = callback; return () => { subscription = null; }; } },
+            } : undefined) : store === 'core/edit-post' ? { hasMetaBoxes: () => state.hasMetaBoxes ?? false } : selectors,
+            subscribe: (callback) => { subscription = callback; return () => { subscription = null; }; } },
             '@wordpress/hooks': { addFilter: (name, scope, callback) => { assert.equal(name, 'editor.preSavePost'); filter = callback; }, removeFilter: () => { filter = null; } },
         },
     };
@@ -111,6 +113,21 @@ function fixture({ ready = true, loaded = true, available = true, route = '/wp/v
         metaBody() { const body = new FormData(); body.set('post_ID', '123'); body.set('action', 'editpost'); body.set('acf[field_test]', 'Value'); return body; },
     };
 }
+
+test('reload-and-switch is only offered for a clean native editor with no unmanaged fields', async () => {
+    const h = fixture();
+    assert.equal(h.native.canReloadForTakeover(), true);
+    for (const key of ['dirty', 'saving', 'hasMetaBoxes']) {
+        h.state[key] = true;
+        await h.emit();
+        assert.equal(h.native.canReloadForTakeover(), false, key);
+        h.state[key] = false;
+        await h.emit();
+    }
+    assert.equal(fixture({ acfEnabled: true }).native.canReloadForTakeover(), false);
+    await h.showRevisions(true);
+    assert.equal(h.native.canReloadForTakeover(), false);
+});
 
 test('Visual Revisions suspends the editor preview without relying on a URL or post change', async () => {
     const h = fixture();

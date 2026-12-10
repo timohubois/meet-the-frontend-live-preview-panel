@@ -91,8 +91,9 @@ export function createPanelGeometry(saved, area, position = 'right') {
         const widthDelta = (edge.includes('w') ? -dx : dx) * (factor === 0.5 ? 2 : 1);
         const width = Math.max(Math.min(320, maxWidth), Math.min(maxWidth, start.width + widthDelta));
         const height = Math.max(Math.min(220, maxHeight), Math.min(maxHeight, start.height + (fromTop ? -dy : dy)));
-        const widthChanged = horizontal && dx !== 0 && width !== start.width;
-        const heightChanged = vertical && dy !== 0 && height !== start.height;
+        // A viewport change during the gesture can move the original pin outside the usable area.
+        const widthChanged = horizontal && dx !== 0 && maxWidth > 0 && width !== start.width;
+        const heightChanged = vertical && dy !== 0 && maxHeight > 0 && height !== start.height;
         const y = fromTop ? pinY - height : pinY;
         // Untouched axes retain preferred coordinates too, not their temporary viewport fit.
         return {

@@ -19,7 +19,11 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
         onOpen: () => startPreview(),
         onClose: () => stopPreview(),
         onRefresh: refreshPreview,
-        onRetry: (takeOver) => takeOver ? startPreview(true) : refreshPreview(),
+        onRetry: (takeOver, action) => {
+            if (action === 'reload-takeover') reloadForTakeover();
+            else if (takeOver) startPreview(true);
+            else refreshPreview();
+        },
         beforeViewportChange: (viewport) => frames.beforeViewportChange(viewport),
         onGeometryBusy: (busy) => frames.setGeometryBusy(busy),
         beforeMove: discardFrames,
@@ -46,16 +50,39 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
     let requestStop;
     let takeoverRequest;
     let takeoverTimer;
+    let eligibilityCheck;
+    let contention;
+    let observedBase = config.base;
+    let staleTab = false;
+    let canReloadStaleTab;
     let channel;
+    // One explicit reload may resume this handoff. Never persist edits or bypass a fresh check.
+    const reloadKey = `mtflpp-reload-takeover:${config.endpoint}`;
+    let reloadStorage;
+    let reloadTakeover = false;
+    if (config.takeoverCheck && nativeEditor.canReloadForTakeover) {
+        try {
+            const storage = mainWindow.sessionStorage;
+            const time = Number(storage.getItem(reloadKey));
+            if (time) storage.removeItem(reloadKey);
+            reloadTakeover = time > Date.now();
+            reloadStorage = storage;
+        } catch { /* Without session storage there is no reload-and-switch action. */ }
+    }
     try {
         if (mainWindow.BroadcastChannel) {
             channel = new mainWindow.BroadcastChannel(
                 `meet-the-frontend-live-preview-panel:${config.endpoint}:${subjectId}:${config.userId}`
             );
             channel.onmessage = (event) => {
+                if (event.data?.type === 'saved' && contention && !takeoverRequest && view.visible) {
+                    cancelEligibilityCheck();
+                    showContention(contention.text, contention.reason);
+                    return;
+                }
                 if (event.data?.type !== 'takeover' || !previewActive) return;
                 stopPreview(true);
-                report(strings.handedOff, 'conflict', { reason: 'handed-off' });
+                showContention(strings.handedOff, 'handed-off');
             };
             mainWindow.addEventListener('pagehide', (event) => { if (!event.persisted) channel.close(); });
         }
@@ -69,7 +96,9 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
         const canUpdate = !nativeEditor.saving && nativeEditor.ready !== false;
         const retryableError = state === 'error' && canRetry && canUpdate;
         view.report(text, state, {
-            canTakeOver: !!channel, hasPreview: frames.hasPreview, canRetry: state === 'error' ? retryableError : canRetry, reason,
+            canTakeOver: !!channel && ['conflict', 'handover'].includes(state)
+                && !['checking-takeover', 'stale-tab'].includes(reason),
+            hasPreview: frames.hasPreview, canRetry: state === 'error' ? retryableError : canRetry, reason,
             hasHtmlPreview: frames.hasHtmlPreview, redirectDestination: frames.redirectDestination,
             canRefresh: retryableError || (state === 'ready' && previewActive && canUpdate),
         });
@@ -101,8 +130,83 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
             requestStop?.();
         }
         const text = typeof code === 'string' ? error.message : strings.failed;
-        // WordPress's Take over action reloads the editor, which starts a fresh preview session.
+        // An edit lock is handled by the editor. Its reload will start a fresh preview session.
         report(text, reason === 'post-locked' ? 'paused' : 'error', { reason, canRetry: !reason });
+    }
+
+    function showStaleTab() {
+        const canReload = !!reloadStorage && !!channel && nativeEditor.canReloadForTakeover?.() === true;
+        if (staleTab && canReloadStaleTab === canReload) return;
+        staleTab = true;
+        canReloadStaleTab = canReload;
+        report(strings.staleTab, 'conflict', { reason: 'stale-tab', canRetry: canReload });
+    }
+
+    function reloadForTakeover() {
+        if (!staleTab || nativeEditor.canReloadForTakeover?.() !== true || !reloadStorage) {
+            if (staleTab) showStaleTab();
+            return;
+        }
+        try {
+            reloadStorage.setItem(reloadKey, String(Date.now() + 30000));
+        } catch {
+            reloadStorage = null;
+            showStaleTab();
+            return;
+        }
+        mainWindow.location.reload();
+    }
+
+    async function checkTakeover() {
+        if (eligibilityCheck) return false;
+        const controller = new AbortController();
+        eligibilityCheck = controller;
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        const current = () => eligibilityCheck === controller && view.visible;
+        report(strings.checkingTakeover, 'conflict', { reason: 'checking-takeover', canRetry: false });
+        try {
+            let base, response, result;
+            do {
+                base = config.base;
+                const url = new URL(config.takeoverCheck, mainWindow.location.href);
+                url.searchParams.set('base', base);
+                response = await mainWindow.fetch(url, {
+                    credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+                    headers: { 'X-WP-Nonce': config.nonce },
+                });
+                result = await response.json();
+            } while (current() && base !== config.base);
+            if (!current()) return false;
+            if (response.ok && result?.eligible === true) return true;
+            if (result?.code === 'mtflpp_preview_conflict' && result?.data?.stale === true) showStaleTab();
+            else throw Object.assign(new Error(result?.message), { code: result?.code });
+        } catch (error) {
+            if (current()) reportFailure(error);
+        } finally {
+            clearTimeout(timeout);
+            if (eligibilityCheck === controller) eligibilityCheck = null;
+        }
+        return false;
+    }
+
+    function cancelEligibilityCheck() {
+        eligibilityCheck?.abort();
+        eligibilityCheck = null;
+    }
+
+    async function showContention(text, reason) {
+        if (config.takeoverCheck) {
+            contention = { text, reason };
+            staleTab = false;
+            if (!await checkTakeover()) return;
+        }
+        if (view.visible) report(text, 'conflict', { reason });
+    }
+
+    function announceSave() {
+        if (!config.takeoverCheck || observedBase === config.base) return;
+        observedBase = config.base;
+        try { channel?.postMessage({ type: 'saved' }); } catch { /* Takeover still checks on click. */ }
     }
 
     function finishCheck() {
@@ -162,6 +266,8 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
     }
 
     function changed() {
+        announceSave();
+        if (staleTab) showStaleTab();
         markChanged(refreshDelay);
     }
 
@@ -203,13 +309,18 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
     }
 
     function resume(error) {
+        announceSave();
         clearInputWait();
         previewError = error;
         if (error) {
             if (view.visible) reportFailure(error);
             return;
         }
-        if (view.visible && !previewActive && !ownershipTask) {
+        if (staleTab) {
+            showStaleTab();
+            return;
+        }
+        if ((view.visible || reloadTakeover) && !previewActive && !ownershipTask) {
             startPreview();
             return;
         }
@@ -280,6 +391,10 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
         cancelScheduledRefresh();
         clearInputWait();
         discardFrames();
+        staleTab = false;
+        reloadTakeover = false;
+        contention = undefined;
+        cancelEligibilityCheck();
         clearTimeout(takeoverTimer);
         takeoverTimer = null;
         takeoverRequest?.abort();
@@ -289,7 +404,7 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
 
     async function startPreview(takeOver = false) {
         view.setVisible(true);
-        if (previewActive) return;
+        if (previewActive || eligibilityCheck || staleTab) return;
         if (previewError) {
             reportFailure(previewError);
             return;
@@ -317,6 +432,13 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
             report(strings.browser, 'error', { canRetry: false, reason: 'browser' });
             return;
         }
+        if (reloadTakeover) {
+            reloadTakeover = false;
+            takeOver = true;
+        }
+        if (takeOver && config.takeoverCheck) {
+            if (!await checkTakeover() || !view.visible || nativeEditor.ready === false || previewError) return;
+        }
         const controller = takeOver && channel ? new AbortController() : null;
         let timedOut = false;
         takeoverRequest = controller;
@@ -337,11 +459,10 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
                 takeoverRequest = null;
                 if (!view.visible || controller?.signal.aborted) return;
                 if (!lock) {
-                    report(channel ? strings.conflict : strings.closeOther, 'conflict', {
-                        reason: channel ? 'other-tab' : 'manual',
-                    });
+                    await showContention(channel ? strings.conflict : strings.closeOther, channel ? 'other-tab' : 'manual');
                     return;
                 }
+                contention = undefined;
                 report(nativeEditor.saving ? strings.saving : strings.updating);
                 try {
                     await new Promise((resolve) => {
@@ -398,7 +519,7 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
         setSuspended: view.setSuspended,
         setTitle: view.setTitle,
         openFromLauncher: view.openFromLauncher,
-        start: () => { if (view.visible) startPreview(); },
+        start: () => { if (view.visible || reloadTakeover) startPreview(); },
         // Classic Preview/save coordination retains its original whole-refresh drain.
         get pending() { return refreshTask; },
     };

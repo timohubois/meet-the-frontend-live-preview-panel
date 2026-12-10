@@ -41,7 +41,11 @@ $send = static function (
     ?string $nonce = null
 ): WP_REST_Response {
     $request = new WP_REST_Request($method, $route);
-    $request->set_body_params($data);
+    if ($method === 'GET') {
+        $request->set_query_params($data);
+    } else {
+        $request->set_body_params($data);
+    }
     $request->set_header('X-WP-Nonce', $nonce ?? wp_create_nonce('wp_rest'));
     if ($base !== null) {
         $request->set_header('X-MTFLPP-Base', $base);
@@ -89,6 +93,36 @@ try {
     );
     $base = $live->fingerprint($draft);
     $previewRoute = '/meet-the-frontend-live-preview-panel/v1/posts/' . $draft . '/preview';
+    $eligibility = $previewRoute . '/eligibility';
+    $previewChildren = ['post_parent' => $draft, 'post_type' => 'revision', 'post_status' => 'mtflpp-preview'];
+    $beforeCheck = get_children($previewChildren);
+    $response = $send($eligibility, ['base' => $base], null, 'GET');
+    $check(
+        $response->get_status() === 200 && $response->get_data() === ['eligible' => true],
+        'A fresh tab is eligible.'
+    );
+    $check($response->get_headers()['Cache-Control'] === 'no-store', 'Eligibility is never reusable from cache.');
+    $check(
+        $beforeCheck === get_children($previewChildren)
+        && get_post_meta($draft, '_edit_lock', true) === '' && $live->fingerprint($draft) === $base,
+        'Checking eligibility must not create preview data, change the post or acquire the native lock.'
+    );
+    $response = $send($eligibility, ['base' => str_repeat('0', 64)], null, 'GET');
+    $check(
+        $response->get_status() === 409 && $response->get_data()['code'] === 'mtflpp_preview_conflict'
+        && $response->get_data()['data']['stale'] === true,
+        'An older editor baseline is not eligible.'
+    );
+    $check(
+        $send($eligibility, ['base' => $base], null, 'GET', 'invalid')->get_status() === 403,
+        'An eligibility request needs a valid nonce.'
+    );
+    wp_set_current_user($subscriber);
+    $check(
+        $send($eligibility, ['base' => $base], null, 'GET')->get_status() === 403,
+        'Eligibility requires permission to edit the post.'
+    );
+    wp_set_current_user($admin);
     $preview = $send($previewRoute, [
         'base' => $base, 'post_title' => 'Unsaved title',
         'content' => '<!-- wp:paragraph --><p>Unsaved block</p><!-- /wp:paragraph -->', 'excerpt' => 'Unsaved excerpt',
@@ -127,6 +161,11 @@ try {
 
     update_post_meta($draft, '_edit_lock', time() . ':' . $subscriber);
     foreach ([$base, str_repeat('0', 64)] as $lockedBase) {
+        $response = $send($eligibility, ['base' => $lockedBase], null, 'GET');
+        $check(
+            $response->get_status() === 409 && $response->get_data()['code'] === 'mtflpp_post_locked',
+            'Takeover eligibility must defer to WordPress’s edit lock before checking freshness.'
+        );
         $response = $send($previewRoute, ['base' => $lockedBase, 'content' => 'Locked edits'], null);
         $check(
             $response->get_status() === 409 && $response->get_data()['code'] === 'mtflpp_post_locked',

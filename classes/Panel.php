@@ -92,8 +92,10 @@ final class Panel
     /** Shared editor identity, integrity state and labels; each adapter supplies its own native inputs. */
     public function liveConfig(WP_Post $post, LivePreview $preview): array
     {
+        $route = 'meet-the-frontend-live-preview-panel/v1/posts/' . $post->ID . '/preview';
         return [
-            'endpoint' => rest_url('meet-the-frontend-live-preview-panel/v1/posts/' . $post->ID . '/preview'),
+            'endpoint' => rest_url($route),
+            'takeoverCheck' => rest_url($route . '/eligibility'),
             'postId' => $post->ID,
             'postTitle' => $post->post_title,
             'userId' => get_current_user_id(),
@@ -109,16 +111,26 @@ final class Panel
     {
         return [
             'takeOver' => __('Use preview here', 'meet-the-frontend-live-preview-panel'),
+            'checkingTakeover' => __(
+                'Checking whether live preview can switch…',
+                'meet-the-frontend-live-preview-panel'
+            ),
+            'staleTab' => __(
+                'The saved post has changed since this tab opened',
+                'meet-the-frontend-live-preview-panel'
+            ),
+            'staleTabHelp' => __('Your edits stay in this tab.', 'meet-the-frontend-live-preview-panel'),
+            'reloadTakeover' => __('Reload and switch preview', 'meet-the-frontend-live-preview-panel'),
             'takingOver' => __('Switching…', 'meet-the-frontend-live-preview-panel'),
             'switchingPreview' => __('Switching live preview to this tab…', 'meet-the-frontend-live-preview-panel'),
             'handedOff' => __('Preview is paused here', 'meet-the-frontend-live-preview-panel'),
             'handedOffHelp' => __(
-                'Live preview is active elsewhere. If you use it here, the other preview will stop updating.',
+                'The live preview is in the other tab. Switching it back here will pause it there.',
                 'meet-the-frontend-live-preview-panel'
             ),
-            'takeoverTimeout' => __('The other preview is still busy', 'meet-the-frontend-live-preview-panel'),
+            'takeoverTimeout' => __('The preview hasn’t switched', 'meet-the-frontend-live-preview-panel'),
             'takeoverTimeoutHelp' => __(
-                'You can close the other preview or wait for it to finish.',
+                'Wait a moment and try again, or close the preview panel in the other tab.',
                 'meet-the-frontend-live-preview-panel'
             ),
             'tabEdits' => __('Your edits stay where you made them.', 'meet-the-frontend-live-preview-panel'),
@@ -128,20 +140,17 @@ final class Panel
             ),
             'savedPostConflict' => LivePreview::conflictMessage(),
             'stopped' => __('Live preview stopped updating.', 'meet-the-frontend-live-preview-panel'),
-            'couldNotStart' => __('Live preview couldn’t start.', 'meet-the-frontend-live-preview-panel'),
+            'couldNotStart' => __('Live preview couldn’t start', 'meet-the-frontend-live-preview-panel'),
             'reloadEditor' => __(
                 'Reload this editor page to restart live preview.',
                 'meet-the-frontend-live-preview-panel'
             ),
-            'conflict' => __('Live preview is active in another tab', 'meet-the-frontend-live-preview-panel'),
+            'conflict' => __('Live preview is open in another tab', 'meet-the-frontend-live-preview-panel'),
+            'postLockedTitle' => __('Live preview is paused', 'meet-the-frontend-live-preview-panel'),
             'startPreview' => __('Start preview', 'meet-the-frontend-live-preview-panel'),
-            'closeOther' => __('Close the other preview first', 'meet-the-frontend-live-preview-panel'),
+            'closeOther' => __('Close the preview panel in the other tab', 'meet-the-frontend-live-preview-panel'),
             'closeOtherHelp' => __(
-                'Close the other preview, then start it here.',
-                'meet-the-frontend-live-preview-panel'
-            ),
-            'manualSwitchHint' => __(
-                'This browser can’t switch previews automatically.',
+                'Leave the editor tab open. Then come back here and select “Start preview”.',
                 'meet-the-frontend-live-preview-panel'
             ),
             'unavailableTitle' => __('Live preview isn’t available yet', 'meet-the-frontend-live-preview-panel'),
@@ -161,7 +170,7 @@ final class Panel
                 'meet-the-frontend-live-preview-panel'
             ),
             'nativePreviewFailed' => __(
-                'Live preview couldn’t tell if WordPress Preview was ready. Check the preview tab.',
+                'Couldn’t confirm that WordPress Preview loaded. Check whether a separate browser tab shows your post.',
                 'meet-the-frontend-live-preview-panel'
             ),
         ];

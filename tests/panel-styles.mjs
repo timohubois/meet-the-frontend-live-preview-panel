@@ -167,11 +167,10 @@ function browserTests({ core, panel, strings }) {
         shell.innerHTML = `<h2 id="mtflpp-title" class="mtflpp-caption">Preview title</h2>
             <div class="mtflpp-empty"><div class="mtflpp-placeholder">
                 <div class="components-placeholder__label"><h3 class="mtflpp-empty-title">${strings.originMismatchTitle}</h3></div>
-                <div class="components-placeholder__instructions">${strings.originMismatch.replace('%s', 'https://other.example/news/page/')}</div>
-                <p class="mtflpp-empty-note">${strings.tabEdits}</p></div></div>
+                <div class="components-placeholder__instructions">${strings.originMismatch.replace('%s', 'https://other.example/news/page/')}</div></div></div>
             <div class="mtflpp-feedback"><div class="components-notice__content"><p>${strings.refreshFailed}</p></div></div>
             <div class="mtflpp-viewport"><p>Preview content is not panel status text.</p></div>`;
-        for (const selector of ['.mtflpp-empty-title', '.components-placeholder__instructions', '.mtflpp-empty-note']) {
+        for (const selector of ['.mtflpp-empty-title', '.components-placeholder__instructions']) {
             if (getComputedStyle(shell.querySelector(selector)).textWrap !== 'balance') {
                 throw new Error(`${selector} must use balanced wrapping.`);
             }
