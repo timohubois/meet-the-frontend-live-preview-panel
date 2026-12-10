@@ -49,8 +49,9 @@ export function* candidateSteps(previous, next, rowVerifier) {
     const identities = new Map(), keys = new Map(), presentationKeys = new Map(), exactKeys = new Map(), candidates = [];
     function intern(value) {
         const signature = JSON.stringify(value);
-        if (!identities.has(signature)) identities.set(signature, identities.size + 1);
-        return identities.get(signature);
+        let key = identities.get(signature);
+        if (key === undefined) identities.set(signature, key = identities.size + 1);
+        return key;
     }
     function* identify(entry) {
         yield;

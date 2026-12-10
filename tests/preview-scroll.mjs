@@ -92,32 +92,25 @@ async function browserTests() {
             scheduler.yield = yieldTask;
         }
     });
-    await check('ambiguity scoring yields inside a large set of equally supported changes', async (scrolling, doc) => {
-        const repeated = (edited) => Array.from({ length: 128 }, (_, i) =>
+    await check('ambiguity scoring does not compare unrelated locations pairwise', async (scrolling, doc) => {
+        const size = 128;
+        const repeated = (edited) => Array.from({ length: size }, (_, i) =>
             `<div id="item-${i}">${edited ? 'Omega<span></span>' : '<span>Alpha</span>'}</div>`).join('');
         const previous = await doc(repeated(false)), next = await doc(repeated(true));
         const comparison = createPreviewComparison(defaults, undefined, { cooperative: true });
         await comparison.capture(previous, { copy: { type: 'text', value: 'Alpha' } });
         await comparison.capture(next, { copy: { type: 'text', value: 'Omega' } });
-        const includes = Array.prototype.includes, now = performance.now, yieldTask = scheduler.yield;
-        let checks = 0, last = 0, largest = 0;
-        const record = () => { largest = Math.max(largest, checks - last); last = checks; };
-        // Count hint-to-hint comparisons as simulated time, independent of CPU speed.
+        const includes = Array.prototype.includes;
+        let checks = 0;
+        // Count evidence comparisons instead of timing a particular machine.
         Array.prototype.includes = function(value, ...args) {
             if (value?.fullBefore === 'Alpha' && value.fullAfter === 'Omega') checks++;
             return includes.call(this, value, ...args);
         };
-        performance.now = () => checks / 64;
-        scheduler.yield = () => { record(); return yieldTask.call(scheduler); };
         try {
             equal(await comparison.findChange(previous, next), null, 'Tied locations still preserve scroll position.');
-            record();
-            if (largest > 512) throw new Error(`Scoring made ${largest} hint comparisons without yielding.`);
-        } finally {
-            Array.prototype.includes = includes;
-            performance.now = now;
-            scheduler.yield = yieldTask;
-        }
+            if (checks > 4 * size) throw new Error(`Scoring made ${checks} evidence comparisons for ${size} siblings.`);
+        } finally { Array.prototype.includes = includes; }
     });
     for (const replaceRoot of [false, true]) await check(`a capture survives frontend ${replaceRoot ? 'root replacement' : 'widget removal'} between slices`, async (scrolling, doc) => {
         const body = (text) => `<p>Unchanged sibling</p><p id="edited">${text}</p>`;

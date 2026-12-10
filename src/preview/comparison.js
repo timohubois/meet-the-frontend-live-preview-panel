@@ -17,14 +17,17 @@ export function createPreviewComparison(excludedSelectors = [], resolveRenderedR
             const source = sourceDocument(doc);
             yield;
             const clean = source ? yield* contentSnapshotSteps(source, doc, selectors) : null;
-            // Fragment targets must be unique across the document, not just the content root.
-            if (clean && !source.querySelector('base[href]')) clean.duplicateIds = duplicateIds(source);
+            const hints = Object.values(values ?? {});
+            // Only row moves compare fragment navigation; those IDs must be unique across the document.
+            if (clean && hints.some((hint) => hint?.type === 'row-order') && !source.querySelector('base[href]')) {
+                clean.duplicateIds = duplicateIds(source);
+            }
             const root = comparisonRoot(doc);
             const dom = yield* contentSnapshotSteps(doc, doc, selectors, root);
             if (root && (!root.isConnected || root.ownerDocument !== doc)) return;
             snapshots.set(doc, {
                 source: clean, dom, values: values && structuredClone(values), rowSubmission: clean && rowSubmission,
-                sourceDocument: rowSubmission || Object.values(values ?? {}).some((hint) => hint?.acfPlainText) ? source : null,
+                sourceDocument: rowSubmission || hints.some((hint) => hint?.acfPlainText) ? source : null,
             });
         } catch { /* An incomplete snapshot must not affect display or become a baseline. */ }
     }
@@ -215,28 +218,35 @@ function* selectChange(eligible, reorder) {
         return identifyRegion(eligible.filter((item) => item.source || candidateScore(item) === strongest), reorder);
     }
     if (best.some((item) => item.unresolved)) return identifyRegion(best, reorder);
-    // A wrapper can echo its child's text transition. Keep the precise child and any
-    // independent parent evidence, including attributes on the wrapper itself.
-    const precise = [];
-    candidates: for (const item of best) {
+    // Index tied evidence by location. Source and DOM entries can refer to the same live node.
+    const byTarget = new Map();
+    const location = (entry) => entry.node ?? entry;
+    if (corroborated) for (const item of best) {
         yield;
-        if (item.input && item.kind !== 'attributes' && !item.directInput && item.matches?.length) {
-            for (let i = 0; i < best.length; i++) {
-                // One wrapper can have to compare with the whole tied set. Yield within that scan too.
-                if (i && i % 32 === 0) yield;
-                const other = best[i];
-                if (other !== item && other.kind !== 'attributes' && item.matches.every((hint) => other.matches?.includes(hint))
-                    && containsEntry(item.after, other.after)) continue candidates;
-            }
-        }
-        precise.push(item);
+        if (item.kind === 'attributes' || !item.matches?.length) continue;
+        const key = location(item.after);
+        if (!byTarget.has(key)) byTarget.set(key, []);
+        byTarget.get(key).push(item);
     }
-    // Source and DOM can nominate the same live element. Deletions use their surviving
-    // boundary, not the common parent, so separate deletion ranges remain separate.
+    function* echoesDescendant(item, entry) {
+        for (const child of entry.children) {
+            yield;
+            for (const other of byTarget.get(location(child)) ?? []) {
+                yield;
+                if (other !== item && item.matches.every((hint) => other.matches.includes(hint))) return true;
+            }
+            if (yield* echoesDescendant(item, child)) return true;
+        }
+        return false;
+    }
+    // Keep independent parent evidence. Deletions use their surviving boundary rather than
+    // their common parent so separate deletion ranges remain separate.
     const seen = new Map(), unique = [];
-    for (const item of precise) {
+    for (const item of best) {
         yield;
         const { after, boundaryIndex, kind } = item;
+        if (corroborated && kind !== 'attributes' && !item.directInput && item.matches?.length
+            && (yield* echoesDescendant(item, after))) continue;
         const siblings = after.children;
         const atEnd = kind === 'delete' && boundaryIndex === siblings.length;
         const boundary = kind === 'delete' ? siblings[atEnd ? boundaryIndex - 1 : boundaryIndex] ?? after : after;
@@ -247,11 +257,11 @@ function* selectChange(eligible, reorder) {
             if (kinds.has(key)) continue;
             kinds.add(key);
             seen.set(node, kinds);
+            // Visibility must not break a tie between equally corroborated locations.
+            if (corroborated && seen.size > 1) return null;
         }
         unique.push(item);
     }
-    // Visibility must not turn equally corroborated, different elements into a winner.
-    if (corroborated && seen.size > 1) return null;
     return identifyElement(unique);
 }
 
