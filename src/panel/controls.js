@@ -45,6 +45,7 @@ export function createPreviewControls(panel, strings, callbacks) {
     const feedbackContainer = panel.querySelector('.mtflpp-feedback');
     let root = createRoot(container);
     let state;
+    let loadingLines = [];
     let open = false;
     let zoomOpen = false;
     let focusZoomField = false;
@@ -270,11 +271,20 @@ export function createPreviewControls(panel, strings, callbacks) {
         if (!empty) return null;
         return h(Placeholder, {
             className: 'mtflpp-placeholder',
-            'data-empty-icon': empty.busy ? undefined : empty.icon,
-            icon: empty.busy ? h(Spinner) : icons[empty.icon],
+            'data-empty-icon': empty.icon,
+            'data-loading-copy': empty.loadingCopy || undefined,
+            icon: icons[empty.icon],
             label: h('h3', { className: 'mtflpp-empty-title', tabIndex: -1, 'data-action': 'empty-title' }, empty.heading),
-            instructions: empty.description,
+            instructions: empty.loadingCopy ? undefined : empty.description,
         },
+        // Keep one stable description for assistive tech; Placeholder would announce changing instructions.
+        empty.loadingCopy && h(Fragment, null,
+            h('span', { className: 'mtflpp-sr-only' }, empty.description),
+            h('div', { className: 'mtflpp-loading-lines', 'aria-hidden': true },
+                ...loadingLines.map((line, index) =>
+                    h('span', { key: index, style: { '--mtflpp-line-index': index } }, line)),
+            ),
+        ),
         empty.retry && h(Button, {
             key: 'retry', variant: 'primary', disabled: empty.disabled, onClick: callbacks.retry, 'data-action': 'retry',
         }, empty.action),
@@ -347,6 +357,15 @@ export function createPreviewControls(panel, strings, callbacks) {
             const recoverZoomFocus = zoomOpen && !next.hasPreview
                 && panel.ownerDocument.activeElement?.closest('.mtflpp-zoom-popover');
             if (!next.hasPreview) zoomOpen = false;
+            if (next.empty?.loadingCopy && !state?.empty?.loadingCopy) {
+                // Pick a fresh order for each load, without resetting the fades during incidental renders.
+                loadingLines = [strings.loadingScene, strings.loadingHeadings, strings.loadingPixels,
+                    strings.loadingLayouts, strings.loadingStyles, strings.loadingMargins];
+                for (let index = loadingLines.length - 1; index > 1; index--) {
+                    const swap = 1 + Math.floor(Math.random() * index);
+                    [loadingLines[index], loadingLines[swap]] = [loadingLines[swap], loadingLines[index]];
+                }
+            }
             state = next;
             render();
             if (recoverZoomFocus) focus('empty-title');

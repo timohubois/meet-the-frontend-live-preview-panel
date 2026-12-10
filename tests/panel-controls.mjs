@@ -8,7 +8,7 @@ import vm from 'node:vm';
 const source = await sourceForVm(new URL('../src/panel/controls.js', import.meta.url));
 
 // Verify our native-component contract without duplicating WordPress's React or menu implementation.
-function fixture() {
+function fixture({ random = Math.random } = {}) {
     const mounts = [];
     const calls = [];
     const container = {};
@@ -38,7 +38,9 @@ function fixture() {
         '@wordpress/notices': {},
         './icons.js': { icons },
     };
-    const createPreviewControls = vm.runInNewContext(`${source}\ncreatePreviewControls`, { imports });
+    const createPreviewControls = vm.runInNewContext(`${source}\ncreatePreviewControls`, {
+        imports, Math: Object.create(Math, { random: { value: random } }),
+    });
     const controls = createPreviewControls(panel, strings, callbacks);
     const state = {
         inPage: true, inPip: false, movable: true, mode: 'expand', modeLabel: strings.expand, canRefresh: true,
@@ -79,7 +81,7 @@ test('repeated editing status does not synchronously re-render unchanged control
 test('equal placeholder and notice content stay mounted while changed content is rendered', () => {
     const h = fixture();
     const state = { ...h.state, hasPreview: false, canRefresh: false,
-        empty: { heading: 'Loading', description: 'Preparing', busy: true },
+        empty: { heading: 'Loading', description: 'Preparing' },
         notice: { heading: 'Window could not move', status: 'info', dismissible: true },
     };
     h.controls.update(state);
@@ -378,21 +380,48 @@ for (const mode of ['in-page', 'fullscreen', 'PiP']) {
     });
 }
 
-test('placeholder actions and loading use public components with no custom spinner or fake title button', () => {
+test('loading keeps a steady heading and toolbar spinner, with decorative copy outside spoken instructions', () => {
     const h = fixture();
-    h.controls.update({ ...h.state, hasPreview: false, empty: {
-        heading: 'Loading', description: 'Preparing', note: 'Each tab keeps its edits', busy: true, icon: 'info',
-        retry: true, disabled: true, action: 'Switching',
+    h.controls.update({ ...h.state, hasPreview: false, busy: true, canRefresh: false, empty: {
+        heading: 'Loading', description: 'Preparing', loadingCopy: true,
     } });
+    const refresh = h.nodes('Button').find(({ props }) => props['data-action'] === 'refresh');
+    assert.equal(refresh.props.icon.type, 'Spinner');
     const placeholder = h.nodes('Placeholder')[0];
-    assert.equal(placeholder.props.instructions, 'Preparing');
-    assert.equal(placeholder.props.icon.type, 'Spinner');
-    assert.equal(placeholder.props['data-empty-icon'], undefined, 'Loading keeps its compact icon layout.');
+    assert.equal(placeholder.props.instructions, undefined, 'Do not pass animated content to the native announcer.');
+    assert.equal(placeholder.props.icon, undefined);
     assert.equal(placeholder.props.label.type, 'h3', 'Nest the empty state below the panel heading.');
     assert.equal(placeholder.props.label.children[0], 'Loading');
     assert.equal(placeholder.props.label.props.tabIndex, -1, 'Keep programmatic focus without adding a Tab stop.');
-    const retry = h.nodes('Button').find(({ props }) => props['data-action'] === 'retry');
-    assert.equal(retry.props.disabled, true);
+    const lines = h.nodes('div').find(({ props }) => props.className === 'mtflpp-loading-lines');
+    assert.equal(lines.props['aria-hidden'], true);
+    const copy = lines.children.map(({ children }) => children[0]);
+    assert.equal(copy[0], panelStrings.loadingScene);
+    assert.deepEqual(new Set(copy.slice(1)), new Set([
+        panelStrings.loadingHeadings, panelStrings.loadingPixels, panelStrings.loadingLayouts,
+        panelStrings.loadingStyles, panelStrings.loadingMargins,
+    ]));
+    const staticCopy = h.nodes('span').find(({ props }) => props.className === 'mtflpp-sr-only');
+    assert.equal(staticCopy.children[0], 'Preparing');
+});
+
+test('each new load shuffles the lines after the opener without resetting the order on re-render', () => {
+    let pick = 0;
+    const h = fixture({ random: () => pick });
+    const loading = { ...h.state, hasPreview: false, empty: { heading: 'Loading', loadingCopy: true } };
+    const copy = () => h.nodes('div').find(({ props }) => props.className === 'mtflpp-loading-lines')
+        .children.map(({ children }) => children[0]);
+    h.controls.update(loading);
+    const first = copy();
+    pick = 0.99;
+    h.controls.update({ ...loading, mode: 'compact' });
+    assert.deepEqual(copy(), first);
+    h.controls.update(h.state);
+    h.controls.update(loading);
+    const next = copy();
+    assert.equal(next[0], first[0]);
+    assert.notDeepEqual(next.slice(1), first.slice(1));
+    assert.deepEqual(new Set(next), new Set(first));
 });
 
 test('non-loading placeholders expose their icon type for the shared empty-state layout', () => {

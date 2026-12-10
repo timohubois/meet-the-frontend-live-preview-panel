@@ -203,7 +203,52 @@ function browserTests({ core, panel, strings }) {
         }
         results.push({ name });
     } catch (error) { results.push({ name, error: error.message }); }
-    finally { shell.remove(); reference.remove(); style.remove(); }
+    finally { reference.remove(); }
+    {
+        const name = 'the static dot grid decorates only the loading placeholder';
+        try {
+            shell.innerHTML = '<div class="mtflpp-empty"><div class="mtflpp-placeholder" data-loading-copy></div></div>';
+            const empty = shell.firstElementChild;
+            const dots = getComputedStyle(empty, '::before');
+            if (dots.backgroundImage === 'none' || dots.maskImage === 'none'
+                || dots.pointerEvents !== 'none' || dots.animationName !== 'none') {
+                throw new Error('The dots must fade away from the copy and edges, without animating or intercepting clicks.');
+            }
+            empty.firstElementChild.removeAttribute('data-loading-copy');
+            if (dots.content !== 'none' || dots.backgroundImage !== 'none') {
+                throw new Error('Other placeholders must remain plain.');
+            }
+            results.push({ name });
+        } catch (error) { results.push({ name, error: error.message }); }
+    }
+    const loadingName = 'six loading lines fade in order and wrap without shifting';
+    try {
+        const copy = [strings.loadingScene, strings.loadingHeadings, strings.loadingPixels,
+            strings.loadingLayouts, strings.loadingStyles, strings.loadingMargins];
+        shell.innerHTML = `<div class="mtflpp-loading-lines">${copy.map((line, index) =>
+            `<span style="--mtflpp-line-index:${index}">${line}</span>`).join('')}</div>`;
+        const lines = shell.firstElementChild;
+        const opacities = () => [...lines.children].map((line) => Number(getComputedStyle(line).opacity));
+        const height = lines.getBoundingClientRect().height;
+        const animations = lines.getAnimations({ subtree: true });
+        const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        for (const [time, expected] of [
+            [0, 0], [2799, 0], [2950, -1], [3151, 1], [5951, 2], [8751, 3], [11551, 4], [14351, 5],
+            [16799, 5], [16950, -1], [17151, 0], [19951, 1],
+        ]) {
+            for (const animation of animations) {
+                animation.pause();
+                animation.currentTime = time;
+            }
+            const visible = reduced ? 0 : expected;
+            if (opacities().some((opacity, index) => Math.abs(opacity - Number(index === visible)) > 0.001)
+                || lines.getBoundingClientRect().height !== height) {
+                throw new Error(`Expected line ${visible} at ${time} ms without shifting: ${opacities()}.`);
+            }
+        }
+        results.push({ name: loadingName });
+    } catch (error) { results.push({ name: loadingName, error: error.message }); }
+    finally { shell.remove(); style.remove(); }
     return results;
 }
 
@@ -215,5 +260,5 @@ testInChromium('panel styles preserve native surfaces, component states and bala
         readFile(corePath, 'utf8'),
         readFile(new URL('../build/classic-editor.css', import.meta.url), 'utf8'),
     ]);
-    await runChromiumTests(t, { script: `(${browserTests.toString()})(${JSON.stringify({ core, panel, strings: panelStrings })})`, count: 16 });
+    await runChromiumTests(t, { script: `(${browserTests.toString()})(${JSON.stringify({ core, panel, strings: panelStrings })})`, count: 18 });
 });

@@ -112,6 +112,7 @@ export function createPreviewPanel(strings, {
             const note = reason === 'manual' ? strings.manualSwitchHint : strings.tabEdits;
             return { heading: text, description, note };
         }
+        if (state === 'input-wait') return { heading: strings.waitingForEditor, description: '', note: '' };
         if (state === 'paused') {
             return { heading: strings.pausedTitle, description: text, note: '' };
         }
@@ -358,13 +359,16 @@ export function createPreviewPanel(strings, {
         resize.hidden = !movable;
         for (const edge of resizeEdges) edge.hidden = !movable || !usableEdge(edge.dataset.resizeEdge);
         const retry = takeOverAction || (current.canRetry && ['error', 'conflict'].includes(current.state));
+        const infoIcon = ['paused', 'conflict'].includes(current.state) || ['unavailable', 'browser', 'origin-mismatch'].includes(current.reason);
+        const emptyIcon = current.state === 'error' ? 'warning' : undefined;
+        const loadingPreview = ['stale', 'loading'].includes(current.state) && current.text !== strings.saving;
         controls.update({
             inPage, inPip: !!pipWindow, movable, dock: geometry.dock,
             canRememberVisibility, rememberVisibility, rememberPosition, followChanges, device: responsiveViewport.device,
-            busy: current.hasPreview && ['stale', 'loading'].includes(current.state) && current.text !== strings.saving,
+            busy: loadingPreview || (current.state === 'handover' && !current.hasPreview),
             empty: current.hasPreview ? null : {
-                ...presentation(), busy: ['loading', 'stale', 'ready', 'handover'].includes(current.state),
-                icon: ['paused', 'conflict'].includes(current.state) || ['unavailable', 'browser', 'origin-mismatch'].includes(current.reason) ? 'info' : 'warning',
+                ...presentation(), loadingCopy: loadingPreview,
+                icon: infoIcon ? 'info' : emptyIcon,
                 retry, disabled: current.state === 'handover', close: current.state === 'error' && !retry,
                 action: retryLabel(),
             },

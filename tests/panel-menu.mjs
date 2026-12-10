@@ -657,12 +657,18 @@ async function nativeViewportControlTests(strings) {
             if (mode === 'floating' && width === 320) {
                 const popup = await showZoom();
                 popup.querySelector('input:checked').focus();
-                state = { ...state, hasPreview: false, empty: { heading: strings.loading, description: strings.preparing, busy: true } };
+                state = { ...state, hasPreview: false, busy: true, canRefresh: false,
+                    empty: { heading: strings.loading, description: strings.preparing, loadingCopy: true } };
                 panel.dataset.hasPreview = 'false';
                 panel.querySelector('.mtflpp-devicebar').hidden = true;
                 panel.querySelector('.mtflpp-empty').hidden = false;
                 controls.update(state);
                 await pause();
+                const spinners = panel.querySelectorAll('.components-spinner');
+                check(spinners.length === 1 && spinners[0].closest('.mtflpp-refresh-control'), 'Only the toolbar animates on the first load.');
+                check(!panel.querySelector('.mtflpp-empty svg'), 'The loading placeholder has no icon.');
+                check(panel.querySelector('.mtflpp-loading-lines')?.getAttribute('aria-hidden') === 'true',
+                    'Changing loading copy is decorative.');
                 check(!document.querySelector('.mtflpp-zoom-popover'), 'Unavailable previews cannot leave an orphaned Zoom popover.');
                 check(document.activeElement === panel.querySelector('[data-action="empty-title"]'), 'Focus returns from the portaled field to visible recovery.');
             }

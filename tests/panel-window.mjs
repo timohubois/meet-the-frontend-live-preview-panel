@@ -448,8 +448,13 @@ test('pending, loading, ready and problem states keep refresh activity and acces
     const status = h.node('mtflpp-panel [role="status"]');
     h.view.report('Loading preview…', 'loading', { hasPreview: false });
     assert.equal(status.textContent, 'Loading preview…');
-    assert.equal(h.state.empty.busy, true);
-    assert.equal(h.state.busy, false, 'The first load shows only the placeholder spinner.');
+    assert.equal(h.state.empty.icon, undefined);
+    assert.equal(h.state.empty.loadingCopy, true);
+    assert.equal(h.state.busy, true, 'The toolbar shows activity during the first load.');
+    h.view.report(panelStrings.updating, 'input-wait', { hasPreview: false });
+    assert.equal(status.textContent, panelStrings.waitingForEditor);
+    assert.equal(h.state.empty.loadingCopy, false);
+    assert.equal(h.state.busy, false, 'Editor readiness is not a preview load.');
     h.view.report(panelStrings.updating, 'stale', { hasPreview: true });
     assert.equal(status.textContent, 'Updating preview…');
     assert.equal(h.state.busy, true, 'Show activity while changes wait for the debounced refresh.');
@@ -1064,7 +1069,7 @@ for (const [dock, usable] of [[null, ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'
 
 test('no-frame and retained-frame recovery use native UI models without weakening retry or handover guards', () => {
     const h = fixture(true);
-    assert.equal(h.state.empty.busy, true);
+    assert.equal(h.state.busy, true);
     h.view.report('Failed', 'error', { canRetry: true });
     assert.equal(h.state.empty.icon, 'warning', 'Failed preview loading keeps its native warning icon.');
     assert.equal(h.state.empty.retry, true);
@@ -1072,7 +1077,7 @@ test('no-frame and retained-frame recovery use native UI models without weakenin
     h.actions.retry();
     assert.deepEqual(h.retryCalls, [false]);
     h.view.report('Waiting', 'handover', { canTakeOver: true });
-    assert.equal(h.state.empty.busy, true);
+    assert.equal(h.state.busy, true);
     assert.equal(h.state.empty.disabled, true);
     h.actions.retry();
     assert.deepEqual(h.retryCalls, [false]);
@@ -1195,7 +1200,7 @@ for (const hasPreview of [false, true]) {
             assert.equal(h.state.notice.dismissible, false);
             assert.equal(h.node('mtflpp-panel .mtflpp-feedback').hidden, false);
         } else {
-            assert.equal(h.state.empty.busy, false);
+            assert.equal(h.state.busy, false);
             assert.equal(h.state.empty.icon, 'info');
         }
         h.view.report('Refreshed', 'ready', { hasPreview: true, canRefresh: true });
@@ -1223,7 +1228,7 @@ for (const hasPreview of [false, true]) {
             assert.equal(content.dismissible, false);
         } else {
             assert.equal(content.icon, 'info');
-            assert.equal(content.busy, false);
+            assert.equal(h.state.busy, false);
         }
         h.actions.retry();
         assert.deepEqual(h.retryCalls, [], 'A stale retry callback must not bypass the native editing lock.');
@@ -1247,7 +1252,7 @@ for (const hasPreview of [false, true]) {
             assert.equal(content.dismissible, false);
         } else {
             assert.equal(h.state.notice, null);
-            assert.equal(content.busy, false);
+            assert.equal(h.state.busy, false);
             assert.equal(content.icon, 'info');
         }
     });
