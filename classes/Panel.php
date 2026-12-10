@@ -99,8 +99,6 @@ final class Panel
             'userId' => get_current_user_id(),
             'nonce' => wp_create_nonce('wp_rest'),
             'base' => $preview->fingerprint($post->ID),
-            // One mutable snapshot per editor document, including each new editor after a native redirect.
-            'previewContext' => str_replace('-', '', wp_generate_uuid4()),
             'adminCookiePath' => ADMIN_COOKIE_PATH,
             'available' => $preview->isAvailable($post),
             'strings' => $this->liveStrings(),

@@ -180,14 +180,13 @@ try {
     ], ['postId' => $postId, 'postType' => 'post']))->render();
     $internalId = wp_insert_post([
         'post_type' => 'revision', 'post_status' => 'mtflpp-preview', 'post_parent' => $postId,
-        'post_author' => $admin, 'post_name' => $postId . '-mtflpp-preview-' . $admin . '-' . str_repeat('a', 32),
+        'post_author' => $admin, 'post_name' => $postId . '-mtflpp-preview-' . $admin,
         'post_title' => 'Internal live preview', 'post_excerpt' => 'Internal live excerpt',
     ]);
     $posts[] = $internalId;
     $foreignInternalId = wp_insert_post([
         'post_type' => 'revision', 'post_status' => 'mtflpp-preview', 'post_parent' => $postId,
-        'post_author' => $subscriber,
-        'post_name' => $postId . '-mtflpp-preview-' . $subscriber . '-' . str_repeat('b', 32),
+        'post_author' => $subscriber, 'post_name' => $postId . '-mtflpp-preview-' . $subscriber,
     ]);
     $posts[] = $foreignInternalId;
     $autosaveId = wp_insert_post([

@@ -27,7 +27,7 @@ final class Plugin
         $livePreview = new LivePreview($acf, $rowEvidence, $yoast);
         $frontendPreview = new FrontendPreview($file, $livePreview, $acf, $coreBlocks, $rowEvidence, $timber, $yoast);
         $panel = new Panel($file, $acf, $acfTerm, $rowEvidence, $yoast);
-        new ClassicEditor($livePreview, $panel);
+        new ClassicEditor($livePreview, $panel, $frontendPreview);
         new BlockEditor($livePreview, $panel);
         new TermEditor(new TermPreview($file, $acfTerm, $coreBlocks, $timber, $yoast), $panel);
         new RevisionBrowser($frontendPreview, $panel);

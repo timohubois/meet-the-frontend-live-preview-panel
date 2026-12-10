@@ -135,8 +135,7 @@ try {
         $request = new WP_REST_Request('POST', $route);
         $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
         $request->set_body_params([
-            'preview_context' => str_repeat('a', 32), 'base' => $live->fingerprint($pageId),
-            'post_title' => 'Edited heading', 'content' => 'Edited sidebar text',
+            'base' => $live->fingerprint($pageId), 'post_title' => 'Edited heading', 'content' => 'Edited sidebar text',
             'featured_media' => 0,
         ]);
         $response = rest_do_request($request);

@@ -55,9 +55,7 @@ register_taxonomy('mtflpp_yoast_topic', 'post', [
 $prepare = static function (int $postId, array $input) use ($live): WP_REST_Response {
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/posts/' . $postId . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params([
-        'base' => $live->fingerprint($postId), 'preview_context' => str_repeat('a', 32), ...$input,
-    ]);
+    $request->set_body_params(array_merge(['base' => $live->fingerprint($postId)], $input));
     return rest_do_request($request);
 };
 $bind = static function (int $postId, array $input) use ($prepare, $frontend, $check): int {

@@ -43,7 +43,7 @@ $frontend = new FrontendPreview(dirname(__DIR__) . '/meet-the-frontend-live-prev
 $send = static function (string $route, array $data, string $method = 'POST'): WP_REST_Response {
     $request = new WP_REST_Request($method, $route);
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params($data + ['preview_context' => str_repeat('a', 32)]);
+    $request->set_body_params($data);
     return rest_ensure_response(rest_do_request($request));
 };
 $block = static fn (string $name, int $postId, array $attrs): WP_Block => new WP_Block([

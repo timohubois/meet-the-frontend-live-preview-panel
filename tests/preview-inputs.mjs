@@ -55,8 +55,9 @@ test('submission hints preserve core field types supplied by the screen owner', 
 const classicSource = await sourceForVm(new URL('../src/screens/classic-editor.js', import.meta.url));
 
 function classicFixture({ entries = [], controls = [], previewRowEvidence = false, response = {}, ready = true, acfEnabled = true,
-    browserAcf = true, opensByDefault = true, fields: overrides = {} } = {}) {
+    browserAcf = true, opensByDefault = true, fields: overrides = {}, savedDraftUrl } = {}) {
     const calls = [], requests = [], actions = new Map(), frames = new Map(), timers = new Map(), launcherEvents = new Map();
+    const documentEvents = new Map();
     let destroyed = 0, acfDestroyed = 0, resolveRegions, nextFrame = 0, nextTimer = 0, now = 0;
     const native = { destroy: () => destroyed++ };
     const launcher = {
@@ -69,10 +70,13 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
         addEventListener() {},
         removeEventListener() {},
     };
-    const config = { base: 'baseline', previewContext: 'a'.repeat(32), acfEnabled, previewRowEvidence,
+    const config = { base: 'baseline', savedDraftUrl, acfEnabled, previewRowEvidence,
         strings: { integrationFailed: 'Integration failed', acfUnavailable: 'ACF unavailable', updating: 'Updating preview…' } };
     const context = {
-        URLSearchParams, document: { getElementById: (id) => id === 'post' ? form : null },
+        URLSearchParams, document: { getElementById: (id) => id === 'post' ? form : null,
+            addEventListener: (type, callback) => documentEvents.set(type, callback),
+            removeEventListener: (type) => documentEvents.delete(type),
+        },
         setTimeout(callback, delay) { timers.set(++nextTimer, { callback, at: now + delay }); return nextTimer; },
         clearTimeout: (id) => timers.delete(id),
         window: { addEventListener() {}, removeEventListener() {}, jQuery: () => ({ on() {}, off() {} }),
@@ -110,7 +114,8 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
         } },
     };
     vm.runInNewContext(`${classicSource}\ninitLivePreview`, context)(config, native, launcher, (error) => { throw error; });
-    return { native, calls, requests, actions, launcher, resolveRegions, get destroyed() { return destroyed; },
+    return { native, config, calls, requests, actions, launcher, resolveRegions, get destroyed() { return destroyed; },
+        restoreBackup: () => documentEvents.get('click')?.({ target: { closest: () => true } }),
         open: () => launcherEvents.get('click')?.(),
         paint() { for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(); },
         wait(ms) {
@@ -118,6 +123,45 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
             for (const [id, { callback, at }] of [...timers]) if (at <= now && timers.delete(id)) callback();
         },
         get acfDestroyed() { return acfDestroyed; } };
+}
+
+test('an unchanged Classic draft uses the saved URL; the first ACF edit switches to normal live previews', async () => {
+    const field = 'acf[field_note]';
+    const entries = [['post_title', 'Saved title'], [field, 'Saved field']];
+    const controls = [{ name: field, type: 'text', classList: { contains: () => false } }];
+    const h = classicFixture({ entries, controls, savedDraftUrl: '/saved-draft' });
+    try {
+        const initial = await h.native.preparePreview();
+        assert.equal(initial.url, '/saved-draft');
+        assert.equal(initial.comparisonValues[field].value, 'Saved field', 'Follow the first edit from the saved values.');
+        const unfollowed = await h.native.preparePreview(false);
+        assert.equal(unfollowed.url, '/saved-draft');
+        assert.equal(unfollowed.comparisonValues, undefined);
+        assert.equal(h.requests.length, 0, 'Opening or refreshing saved content must not write an internal revision.');
+        assert.equal(initial.stillMatches(), true);
+        entries[1][1] = 'Unsaved field';
+        assert.equal(initial.stillMatches(), false);
+        assert.equal((await h.native.preparePreview()).url, '/preview');
+        assert.equal(h.requests[0].get(field), 'Unsaved field');
+        entries[1][1] = 'Saved field';
+        assert.equal((await h.native.preparePreview()).url, '/preview', 'Stay on the live path once the editor has changed.');
+    } finally { h.native.destroy(); }
+});
+
+for (const reason of ['early input', 'restored browser backup', 'new saved baseline']) {
+    test(`Classic does not treat ${reason} as an unchanged loaded draft`, async () => {
+        const waiting = ['early input', 'restored browser backup'].includes(reason);
+        const entries = [['post_title', 'Saved title']];
+        const h = classicFixture({ entries, savedDraftUrl: '/saved-draft', ready: !waiting });
+        try {
+            if (reason === 'early input') h.native.onFieldChange({ isTrusted: true, target: { name: 'post_title' } });
+            if (reason === 'restored browser backup') h.restoreBackup();
+            if (waiting) { entries[0][1] = 'Unsaved title'; h.actions.get('ready')(); }
+            if (reason === 'new saved baseline') h.config.base = 'new base';
+            assert.equal((await h.native.preparePreview()).url, '/preview');
+            assert.equal(h.requests[0].get('post_title'), entries[0][1]);
+        } finally { h.native.destroy(); }
+    });
 }
 
 test('Classic captures the native form once, preserving ACF entries and excluding template rows', async () => {
@@ -133,8 +177,7 @@ test('Classic captures the native form once, preserving ACF entries and excludin
     assert.equal(h.requests[0].get('content'), '<p>Captured content</p>');
     assert.equal(h.requests[0].get(note), '');
     assert.deepEqual(h.requests[0].getAll(repeat), ['first', 'second']);
-    assert.deepEqual([...h.requests[0].keys()], ['content', note, repeat, repeat, 'preview_context', 'base']);
-    assert.equal(h.requests[0].get('preview_context'), 'a'.repeat(32));
+    assert.deepEqual([...h.requests[0].keys()], ['content', note, repeat, repeat, 'base']);
     assert.equal(result.comparisonValues.content.type, 'html');
     assert.equal(result.comparisonValues[note].value, '');
     assert.equal(result.comparisonValues[note].acfPlainText, true);
@@ -153,9 +196,7 @@ test('Classic submits native form line endings for core fields and ACF values', 
     });
     try {
         const { comparisonValues, stillMatches } = await h.native.preparePreview(true);
-        assert.deepEqual([...h.requests[0]], [
-            ['content', normalized], [field, normalized], ['preview_context', 'a'.repeat(32)], ['base', 'baseline'],
-        ]);
+        assert.deepEqual([...h.requests[0]], [['content', normalized], [field, normalized], ['base', 'baseline']]);
         assert.equal(comparisonValues.content.value, normalized);
         assert.equal(comparisonValues[field].value, normalized);
         assert.equal(stillMatches(), true);

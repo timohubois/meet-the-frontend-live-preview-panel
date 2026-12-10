@@ -277,7 +277,6 @@ export function createBlockEditor(config) {
             comparisonValues = Object.fromEntries(acf ? markAcfPlainText(hints) : hints);
         }
         data.base = config.base;
-        if (config.previewContext) data.preview_context = config.previewContext;
         let request;
         if (body === null) request = apiFetch({ url: config.endpoint, method: 'POST', data });
         else {
