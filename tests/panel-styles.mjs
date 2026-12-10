@@ -165,8 +165,8 @@ function browserTests({ core, panel, strings }) {
     const name = 'shared recovery text balances without changing captions or preview content';
     try {
         shell.innerHTML = `<h2 id="mtflpp-title" class="mtflpp-caption">Preview title</h2>
-            <div class="mtflpp-empty"><div class="mtflpp-placeholder" data-empty-icon="info">
-                <div class="components-placeholder__label"><svg width="24" height="24" aria-hidden="true"></svg><h3 class="mtflpp-empty-title">${strings.originMismatchTitle}</h3></div>
+            <div class="mtflpp-empty"><div class="mtflpp-placeholder">
+                <div class="components-placeholder__label"><h3 class="mtflpp-empty-title">${strings.originMismatchTitle}</h3></div>
                 <div class="components-placeholder__instructions">${strings.originMismatch.replace('%s', 'https://other.example/news/page/')}</div>
                 <p class="mtflpp-empty-note">${strings.tabEdits}</p></div></div>
             <div class="mtflpp-feedback"><div class="components-notice__content"><p>${strings.refreshFailed}</p></div></div>
@@ -174,17 +174,6 @@ function browserTests({ core, panel, strings }) {
         for (const selector of ['.mtflpp-empty-title', '.components-placeholder__instructions', '.mtflpp-empty-note']) {
             if (getComputedStyle(shell.querySelector(selector)).textWrap !== 'balance') {
                 throw new Error(`${selector} must use balanced wrapping.`);
-            }
-        }
-        shell.style.setProperty('--wp-admin-theme-color', 'rgb(38, 96, 143)');
-        const placeholder = shell.querySelector('.mtflpp-placeholder');
-        const label = placeholder.querySelector('.components-placeholder__label');
-        for (const [kind, color] of [['info', 'rgb(38, 96, 143)'], ['warning', getComputedStyle(label).color]]) {
-            placeholder.dataset.emptyIcon = kind;
-            const icon = getComputedStyle(label.querySelector('svg'));
-            if (getComputedStyle(label).flexDirection !== 'column'
-                || icon.inlineSize !== '32px' || icon.blockSize !== '32px' || icon.color !== color) {
-                throw new Error('Stack both status icons, but only use the admin accent for info.');
             }
         }
         if (!shell.querySelector('.components-placeholder__instructions').innerText.includes('\nhttps://other.example/news/page/\n')) {
@@ -205,18 +194,22 @@ function browserTests({ core, panel, strings }) {
     } catch (error) { results.push({ name, error: error.message }); }
     finally { reference.remove(); }
     {
-        const name = 'the dot grid is static and can decorate a placeholder without loading copy';
+        const name = 'the static dot grid decorates every empty placeholder, not the preview canvas';
         try {
-            shell.innerHTML = '<div class="mtflpp-empty"><div class="mtflpp-placeholder" data-dot-grid></div></div>';
+            shell.innerHTML = '<div class="mtflpp-empty"><div class="mtflpp-placeholder"></div></div><div class="mtflpp-viewport"></div>';
             const empty = shell.firstElementChild;
             const dots = getComputedStyle(empty, '::before');
-            if (dots.backgroundImage === 'none' || dots.maskImage === 'none'
-                || dots.pointerEvents !== 'none' || dots.animationName !== 'none') {
-                throw new Error('The dots must fade away from the copy and edges, without animating or intercepting clicks.');
+            for (const loadingCopy of [undefined, 'preview', 'editor']) {
+                if (loadingCopy) empty.firstElementChild.dataset.loadingCopy = loadingCopy;
+                if (dots.backgroundImage === 'none' || dots.maskImage === 'none'
+                    || dots.pointerEvents !== 'none' || dots.animationName !== 'none') {
+                    throw new Error('Every status needs the same static grid, without obscuring text or intercepting clicks.');
+                }
             }
-            empty.firstElementChild.removeAttribute('data-dot-grid');
-            if (dots.content !== 'none' || dots.backgroundImage !== 'none') {
-                throw new Error('Other placeholders must remain plain.');
+            empty.firstElementChild.remove();
+            const canvas = getComputedStyle(shell.querySelector('.mtflpp-viewport'), '::before');
+            if (dots.content !== 'none' || canvas.content !== 'none') {
+                throw new Error('Do not decorate an unmounted placeholder or the preview canvas.');
             }
             results.push({ name });
         } catch (error) { results.push({ name, error: error.message }); }

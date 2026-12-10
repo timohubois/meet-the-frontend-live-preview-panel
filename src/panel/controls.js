@@ -271,10 +271,7 @@ export function createPreviewControls(panel, strings, callbacks) {
         if (!empty) return null;
         return h(Placeholder, {
             className: 'mtflpp-placeholder',
-            'data-empty-icon': empty.icon,
             'data-loading-copy': empty.loadingCopy,
-            'data-dot-grid': empty.dotGrid || undefined,
-            icon: icons[empty.icon],
             label: h('h3', { className: 'mtflpp-empty-title', tabIndex: -1, 'data-action': 'empty-title' }, empty.heading),
             instructions: empty.loadingCopy ? undefined : empty.description,
         },

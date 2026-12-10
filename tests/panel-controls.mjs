@@ -383,7 +383,7 @@ for (const mode of ['in-page', 'fullscreen', 'PiP']) {
 test('loading keeps a steady heading and toolbar spinner, with decorative copy outside spoken instructions', () => {
     const h = fixture();
     h.controls.update({ ...h.state, hasPreview: false, busy: true, canRefresh: false, empty: {
-        heading: 'Loading', description: 'Preparing', loadingCopy: 'preview', dotGrid: true,
+        heading: 'Loading', description: 'Preparing', loadingCopy: 'preview',
     } });
     const refresh = h.nodes('Button').find(({ props }) => props['data-action'] === 'refresh');
     assert.equal(refresh.props.icon.type, 'Spinner');
@@ -427,12 +427,11 @@ test('each new load shuffles the lines after the opener without resetting the or
 test('switching from editor readiness to preview loading starts the right copy', () => {
     const h = fixture({ random: () => 0 });
     const waiting = { ...h.state, hasPreview: false, busy: false, canRefresh: false, empty: {
-        heading: panelStrings.waitingForEditor, loadingCopy: 'editor', dotGrid: true,
+        heading: panelStrings.waitingForEditor, loadingCopy: 'editor',
     } };
     const placeholder = () => h.nodes('Placeholder')[0];
     const lines = () => h.nodes('div').find(({ props }) => props.className === 'mtflpp-loading-lines');
     h.controls.update(waiting);
-    assert.equal(placeholder().props['data-dot-grid'], true);
     assert.equal(placeholder().props['data-loading-copy'], 'editor');
     assert.equal(lines().props['aria-hidden'], true);
     assert.deepEqual(new Set(lines().children.map(({ children }) => children[0])), new Set([
@@ -441,16 +440,20 @@ test('switching from editor readiness to preview loading starts the right copy',
     ]));
     h.controls.update({ ...waiting, empty: { ...waiting.empty, loadingCopy: 'preview' } });
     assert.equal(lines().children[0].children[0], panelStrings.loadingScene);
-    h.controls.update({ ...waiting, empty: { heading: panelStrings.pausedTitle, dotGrid: true } });
-    assert.equal(lines(), undefined, 'The grid can remain without changing text.');
+    h.controls.update({ ...waiting, empty: { heading: panelStrings.pausedTitle } });
+    assert.equal(lines(), undefined, 'Paused previews do not rotate copy.');
 });
 
-test('non-loading placeholders expose their icon type for the shared empty-state layout', () => {
+test('empty recovery screens use text and actions without an icon', () => {
     const h = fixture();
-    for (const icon of ['info', 'warning']) {
-        h.controls.update({ ...h.state, hasPreview: false, empty: { heading: 'Preview unavailable', icon } });
-        assert.equal(h.nodes('Placeholder')[0].props['data-empty-icon'], icon);
-    }
+    h.controls.update({ ...h.state, hasPreview: false, empty: {
+        heading: panelStrings.failed, description: panelStrings.failedHelp, retry: true, action: panelStrings.retry,
+    } });
+    const { props } = h.nodes('Placeholder')[0];
+    assert.equal(props.icon, undefined);
+    assert.equal(props.label.children[0], panelStrings.failed);
+    assert.equal(props.instructions, panelStrings.failedHelp);
+    assert.deepEqual(h.nodes('Button').find(({ props }) => props['data-action'] === 'retry').children, [panelStrings.retry]);
 });
 
 test('native notices keep unresolved failures persistent and dismiss only incidental window messages', () => {
