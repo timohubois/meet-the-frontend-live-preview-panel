@@ -2363,6 +2363,57 @@ async function browserTests() {
             equal(target.getAttribute('style'), `height:${height}px;line-height:20px`, 'Leave theme styling unchanged.');
         });
     }
+    for (const { name, layers = [], top = 630, blocked = false, moves = true, modal = false, foreground = false, section = false, ariaModal = false } of [
+        { name: 'a single viewport-sized shield', layers: ['inset:0'], blocked: true },
+        { name: 'a viewport-sized backdrop behind page content', layers: ['inset:0', 'inset:0 0 auto;height:50px;z-index:3'], foreground: true },
+        { name: 'a fixed background in a different section before its foreground has rendered', layers: ['inset:0;z-index:auto'], section: true },
+        { name: 'an overlay raised above a section', layers: ['inset:0;z-index:3'], section: true, blocked: true },
+        { name: 'a custom modal hosted within a section', layers: ['inset:0;z-index:auto'], section: true, ariaModal: true, blocked: true },
+        { name: 'two fixed surfaces with no gap', layers: ['inset:0 0 auto;height:50vh', 'inset:auto 0 0;height:50vh'], blocked: true },
+        { name: 'an edge surface leaving less than a line of the edit', layers: ['inset:0 0 12px'], blocked: true },
+        { name: 'stacked edge bars', layers: ['inset:0 0 auto;height:40px', 'inset:40px 0 auto;height:70px'], top: 65 },
+        { name: 'a docked bottom bar', layers: ['inset:auto 0 0;height:100px'], top: 205 },
+        { name: 'a floating panel across the target lane', layers: ['inset:80px 0 auto;height:120px'] },
+        { name: 'a floating panel at the usual landing position', layers: ['inset:80px 0 auto;height:55px'] },
+        { name: 'a side panel outside the target lane', layers: ['inset:0 auto 0 0;width:90px'], top: 115, moves: false },
+        { name: 'a native modal with the edit in the inert page', modal: true, blocked: true },
+    ]) {
+        await check(`following uses the visible space around ${name}`, async (frame, doc) => {
+            const modalAttributes = ariaModal ? 'role="dialog" aria-modal="true" aria-label="Settings"' : '';
+            const surfaces = layers.map((style) => `<div ${modalAttributes} style="position:fixed;z-index:1;background:white;${style}"></div>`).join('');
+            const contentLayer = foreground || section ? 'position:relative;z-index:2;' : '';
+            const surfaceMarkup = section ? `<section style="position:relative;overflow:hidden;height:820px;margin-bottom:-820px">${surfaces}</section>` : surfaces;
+            const after = await doc(`<style>body{margin:0}</style>${surfaceMarkup}${modal ? '<dialog>Window</dialog>' : ''}
+                ${foreground ? `<div style="${contentLayer}top:620px;height:60px;margin-bottom:-60px">Foreground text</div>` : ''}
+                <div style="height:${500 + top}px"></div><div id="edited" style="${contentLayer}width:240px;margin-left:160px;height:40px;line-height:20px">Changed</div>
+                <div style="height:900px"></div>`);
+            const { documentElement: root, defaultView: win } = after;
+            const target = after.querySelector('#edited');
+            const original = target.getAttribute('style');
+            root.setAttribute('style', 'scroll-padding: 7px 0 11px');
+            if (modal) after.querySelector('dialog').showModal();
+            const surfacesSelector = 'main > div, main > section, dialog';
+            const layersBefore = [...after.querySelectorAll(surfacesSelector)].map((node) => node.outerHTML);
+            win.scrollTo(0, 500);
+            frame.scrolling.remember(after);
+            const scroll = target.scrollIntoView;
+            let calls = 0;
+            target.scrollIntoView = function (options) { calls++; return scroll.call(this, options); };
+            const anchor = await frame.scrolling.restore(after, target);
+            equal(calls, blocked || !moves ? 0 : 1, 'Scroll once only if there is somewhere useful to move the edit.');
+            equal(anchor, blocked ? undefined : target, 'Do not keep a blocked edit as a responsive follow anchor.');
+            if (blocked || !moves) equal(win.scrollY, 500, 'Preserve the previous scroll offset.');
+            else {
+                const rect = target.getBoundingClientRect(), x = (rect.left + rect.right) / 2;
+                equal(after.elementFromPoint(x, rect.top + 1), target, 'The beginning of the edit must not be covered.');
+                equal(after.elementFromPoint(x, rect.bottom - 1), target, 'Show the full edit when there is room.');
+            }
+            equal(root.getAttribute('style'), 'scroll-padding: 7px 0 11px', 'Restore the author’s viewport styles.');
+            equal(target.getAttribute('style'), original, 'Restore the author’s target styles.');
+            equal([...after.querySelectorAll(surfacesSelector)].map((node) => node.outerHTML).join(''), layersBefore.join(''),
+                'Leave the theme’s surfaces and their state alone.');
+        });
+    }
     await check('an edit barely clipped by a nested scrollport nudges only that scrollport', async (frame, doc) => {
         const after = await doc(`<div style="height:60px"></div><div id="port" style="height:100px;overflow:auto">
             <div style="height:70px"></div><div id="edited" style="height:40px">Edited</div><div style="height:300px"></div>
@@ -2461,15 +2512,16 @@ async function browserTests() {
         });
     }
     for (const mode of ['hard clip', 'inner scrollport', 'limited scroll range', 'clip margin',
-        'fixed header', 'transparent header', 'above the header', 'narrow header', 'wide target', 'wide target reflows', 'transparent ancestor']) {
+        'fixed header', 'transparent header', 'above the header', 'narrow header', 'full cover', 'wide target', 'wide target reflows', 'transparent ancestor']) {
         await check(`breakpoint following accounts for ${mode}`, async (frame, doc) => {
             const wide = mode === 'wide target' || mode === 'wide target reflows';
             const transparentHeader = mode === 'transparent header';
-            const usesHeader = wide || transparentHeader || ['fixed header', 'above the header', 'narrow header'].includes(mode);
+            const blocked = mode === 'full cover';
+            const usesHeader = wide || transparentHeader || blocked || ['fixed header', 'above the header', 'narrow header'].includes(mode);
             const transparent = mode === 'transparent ancestor';
             const limited = mode === 'limited scroll range';
             const wrapsScrollable = limited || mode === 'inner scrollport';
-            const spacerHeight = { 'clip margin': 125, 'wide target reflows': 520, 'transparent ancestor': 520 }[mode] ?? 170;
+            const spacerHeight = { 'clip margin': 125, 'full cover': 520, 'wide target reflows': 520, 'transparent ancestor': 520 }[mode] ?? 170;
             const after = await doc(`<style>
                 * { overflow-anchor: none; }
                 #outside, #after { height: 650px; }
@@ -2483,7 +2535,8 @@ async function browserTests() {
                 @media (max-width: 400px) {
                     ${usesHeader ? '#cover { display: block; position: fixed; inset: 0 0 auto; height: 135px; background: white; z-index: 1; }' : ''}
                     ${transparentHeader ? '#cover { height: 180px; opacity: 0; }' : ''}
-                    ${!usesHeader || mode === 'wide target reflows' ? `#spacer { height: ${spacerHeight}px; }` : ''}
+                    ${!usesHeader || blocked || mode === 'wide target reflows' ? `#spacer { height: ${spacerHeight}px; }` : ''}
+                    ${blocked ? '#cover { height: 100vh; }' : ''}
                     ${transparent ? '#inner { opacity: 0; pointer-events: none; }' : ''}
                     ${mode === 'narrow header' ? '#cover { left: 80px; right: auto; width: 230px; }' : ''}
                     ${limited ? '#inner { margin-top: 105px; } #after { height: 0; }' : ''}
@@ -2514,7 +2567,7 @@ async function browserTests() {
                 equal(win.getComputedStyle(cover).opacity, '0', 'The header is fully transparent.');
                 equal(targetVisible(), false, 'A transparent header can still intercept the hit test.');
             } else {
-                equal(targetVisible(), mode !== 'hard clip' && !limited && !transparent, 'Keep the target on screen only if it can be revealed.');
+                equal(targetVisible(), mode !== 'hard clip' && !limited && !transparent && !blocked, 'Keep the target on screen only if it can be revealed.');
             }
             const shouldReveal = wide || mode === 'fixed header' || mode === 'inner scrollport';
             equal(reveals, Number(shouldReveal), 'Scroll only when needed and possible.');
@@ -2611,6 +2664,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 637, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 651, virtualTimeBudget: 60000,
     });
 });
