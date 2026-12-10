@@ -2184,6 +2184,21 @@ async function browserTests() {
         frame.comparison.capture(after);
         equal(frame.comparison.findChange(before, after), after.querySelector('aside > #moved'), 'Do not lose source/live correspondence when reducing to one element.');
     });
+    await check('a removed source wrapper cannot hide a still-mapped child', async (frame, doc) => {
+        const options = { captured: true, beforeMain: '<style>details:not([open]) #moved { visibility:hidden }</style>' };
+        const before = await doc('<details><summary>More</summary></details>' + section('Last'), options);
+        const after = await doc('<details><summary>More</summary></details>'
+            + '<section id="wrapper"><h2 id="moved">Inserted</h2></section>' + section('Last'), options);
+        frame.capture(before);
+        frame.capture(after);
+        const child = after.querySelector('#moved');
+        after.querySelector('details').append(child);
+        after.querySelector('#wrapper').remove();
+        const target = frame.comparison.findChange(before, after);
+        equal(target, child, 'Use the connected child, not its detached former parent.');
+        await frame.scrolling.restore(after, target);
+        equal(after.querySelector('details').open, true, 'The independently mapped change can still be revealed.');
+    });
     for (const captured of [false, true]) {
         await check(`native reveal preserves comparison identity and frozen snapshots, captured=${captured}`, async (frame, doc) => {
             const markup = (text) => `${content()}<details><summary>Disclosure</summary><section hidden="until-found"><p id="native">${text}</p></section></details><p>End</p>`;
@@ -2678,6 +2693,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 654, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 655, virtualTimeBudget: 60000,
     });
 });

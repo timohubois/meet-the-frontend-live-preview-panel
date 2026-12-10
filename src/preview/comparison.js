@@ -331,7 +331,7 @@ function deletionBoundary({ after, boundaryIndex }, eligible) {
 }
 
 function findMappedElement(entry, eligible) {
-    if (entry?.node && eligible(entry.node)) return entry.node;
+    if (entry?.node?.isConnected && eligible(entry.node)) return entry.node;
     for (const child of entry?.children || []) {
         const node = findMappedElement(child, eligible);
         if (node) return node;
