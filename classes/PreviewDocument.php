@@ -45,6 +45,15 @@ final class PreviewDocument
         // Capture only opted-in iframe requests, never ordinary frontend or new-tab previews.
         if ($sourceRequested) {
             add_filter('wp_template_enhancement_output_buffer', [$this, 'captureSource'], PHP_INT_MAX);
+            // Preview owners match at -1. Start under later template buffers without bypassing core's opt-out.
+            add_action('template_redirect', static function (): void {
+                if (
+                    has_action('wp_before_include_template', 'wp_start_template_enhancement_output_buffer') === 1000
+                    && wp_start_template_enhancement_output_buffer()
+                ) {
+                    remove_action('wp_before_include_template', 'wp_start_template_enhancement_output_buffer', 1000);
+                }
+            }, 0);
         }
         add_filter('show_admin_bar', '__return_false', PHP_INT_MAX);
         add_action('wp_head', function (): void {

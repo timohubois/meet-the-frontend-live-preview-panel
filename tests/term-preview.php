@@ -36,12 +36,13 @@ $prepare = static function (int $id, $name = 'Edited term', $description = '', a
 };
 $withRequest = static function (string $url, array $query, callable $assertions) use ($preview): void {
     $hooks = ['template_redirect', 'term_name', 'term_description', 'wp_head', 'wp_enqueue_scripts',
-        'show_admin_bar', 'wp_template_enhancement_output_buffer', 'wp_die_handler'];
+        'show_admin_bar', 'wp_before_include_template', 'wp_template_enhancement_output_buffer', 'wp_die_handler'];
     foreach ($hooks as $hook) {
         $originalHooks[$hook] = isset($GLOBALS['wp_filter'][$hook]) ? clone $GLOBALS['wp_filter'][$hook] : null;
     }
     $termCleanup = $GLOBALS['wp_filter']['shutdown']->callbacks[PHP_INT_MAX] ?? [];
     $originalQuery = $GLOBALS['wp_query'];
+    $bufferLevel = ob_get_level();
     $originalGet = $_GET; // phpcs:ignore WordPress.Security -- Restore request globals unchanged after the fixture.
     try {
         $params = [];
@@ -62,6 +63,9 @@ $withRequest = static function (string $url, array $query, callable $assertions)
         do_action('template_redirect');
         $assertions(200);
     } finally {
+        while (ob_get_level() > $bufferLevel) {
+            ob_end_clean();
+        }
         // Release only adapter bindings added by this simulated frontend request.
         $hooksNow = $GLOBALS['wp_filter']['shutdown']->callbacks[PHP_INT_MAX] ?? [];
         foreach (array_diff_key($hooksNow, $termCleanup) as $hook) {
