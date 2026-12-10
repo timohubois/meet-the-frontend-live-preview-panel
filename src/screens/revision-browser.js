@@ -29,6 +29,7 @@ export function initRevisionPreview(config, model, backLink) {
         onRefresh: refresh,
         onRetry: () => refresh(),
         beforeViewportChange: (viewport) => frames.beforeViewportChange(viewport),
+        onGeometryBusy: (busy) => frames.setGeometryBusy(busy),
         beforeMove() { generation++; frames.clear(); },
         afterMove() { if (view.visible) refresh(); },
     });

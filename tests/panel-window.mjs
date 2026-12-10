@@ -15,7 +15,7 @@ function fixture(open = false, {
     layout, position, rememberPosition, preferences: savedPreferences, legacyPreferences: oldPreferences, labels = {},
     width = 1440, height = 1000, direction = 'ltr', lang = 'en-US', gutter = 20, scrollbar = 0, toolbarHeight = 32,
     nativeSaving = false, pip = false, pipApi, videoPip = false, stylesheets = [], publicRedirect, fetch, beforeViewportChange,
-    viewportMotion = false, inlineLauncher = false, nativeLauncher, canRememberVisibility,
+    viewportMotion = false, inlineLauncher = false, nativeLauncher, canRememberVisibility, onGeometryBusy,
 } = {}) {
     const nodes = new Map();
     const preferences = new Map(savedPreferences ?? [
@@ -148,7 +148,7 @@ function fixture(open = false, {
     const createPreviewPanel = vm.runInNewContext(`${source}\ncreatePreviewPanel`, { window, document, imports, URL });
     const lifecycle = [];
     const view = createPreviewPanel(strings, {
-        nativeSaving, publicRedirect, beforeViewportChange, nativeLauncher, canRememberVisibility,
+        nativeSaving, publicRedirect, beforeViewportChange, nativeLauncher, canRememberVisibility, onGeometryBusy,
         inlineLauncher: inlineLauncher ? launcher : undefined,
         beforeMove() { lifecycle.push('before move'); }, afterMove() { lifecycle.push('after move'); },
         onOpen() { lifecycle.push('open'); view.setVisible(true); },
@@ -1536,14 +1536,57 @@ for (const event of ['pointercancel', 'lostpointercapture', 'blur']) {
         const h = fixture(false);
         h.launcher.fire('pointerdown');
         h.launcher.fire('pointermove', { clientX: 60, clientY: 70 });
+        assert.equal(h.launcher.classList.contains('mtflpp-dragging'), true);
+        assert.equal(h.panel.classList.contains('mtflpp-dragging'), false);
         (event === 'blur' ? h.window : h.launcher).fire(event);
         h.launcher.fire('pointerup');
         assert.equal(h.writes.length, 1);
         assert.equal(h.launcher.hasPointerCapture(1), false);
-        assert.equal(h.document.documentElement.classList.contains('mtflpp-window-dragging'), false);
-        assert.equal(h.panel.classList.contains('mtflpp-dragging'), false);
+        assert.equal(h.launcher.classList.contains('mtflpp-dragging'), false);
     });
 }
+
+test('drag and resize retain the geometry gate through the last paint and scope styles to the panel', () => {
+    const busy = [];
+    const h = fixture(true, { onGeometryBusy: (value) => busy.push(value) });
+    const paints = new Map(), editorStyleWrites = [], panelStyleWrites = [];
+    let paintId = 0;
+    h.window.requestAnimationFrame = (callback) => { paints.set(++paintId, callback); return paintId; };
+    h.window.cancelAnimationFrame = (id) => paints.delete(id);
+    const paint = () => {
+        for (const [id, callback] of [...paints]) if (paints.delete(id)) callback();
+    };
+    h.document.documentElement.style.setProperty = (...args) => editorStyleWrites.push(args);
+    h.panel.style.setProperty = (...args) => panelStyleWrites.push(args);
+    const move = h.node('mtflpp-panel .mtflpp-move-control'), resize = h.node('mtflpp-panel .mtflpp-resize');
+
+    move.fire('pointerdown');
+    move.fire('pointermove', { clientX: 101, clientY: 101 });
+    assert.deepEqual(busy, [], 'A pressed pointer and small movement do not suspend refreshes.');
+    move.fire('pointermove', { clientX: 65, clientY: 80 });
+    move.fire('pointermove', { clientX: 62, clientY: 80 });
+    assert.equal(h.panel.classList.contains('mtflpp-dragging'), true);
+    assert.deepEqual(panelStyleWrites, [['--mtflpp-drag-cursor', 'grabbing']], 'Set the local cursor only once per gesture.');
+    assert.deepEqual(editorStyleWrites, []);
+    assert.deepEqual(busy, [true]);
+    move.fire('pointerup');
+    assert.equal(h.panel.classList.contains('mtflpp-dragging'), false);
+    assert.equal(h.panel.style.transform, '', 'Release commits geometry before reopening the navigation gate.');
+    paint();
+    assert.deepEqual(busy, [true], 'Wait for the committed position to paint.');
+
+    resize.fire('pointerdown');
+    resize.fire('pointermove', { clientX: 55, clientY: 75 });
+    paint();
+    assert.deepEqual(busy, [true], 'A second gesture invalidates the first release, even across controls.');
+    resize.fire('pointercancel');
+    paint();
+    assert.deepEqual(busy, [true]);
+    paint();
+    assert.deepEqual(busy, [true, false], 'Cancellation reopens the gate after final geometry paints.');
+    assert.equal(h.panel.classList.contains('mtflpp-dragging'), false);
+    assert.equal(resize.hasPointerCapture(1), false);
+});
 
 test('returning a resize drag to its origin restores both original preferred dimensions', () => {
     const h = fixture(true);

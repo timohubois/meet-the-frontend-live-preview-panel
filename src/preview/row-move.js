@@ -1,4 +1,4 @@
-import { childFlowText, comparisonRoot, containsEntry, contentSnapshot, entryText, isFlowBoundary, mappedPreviewNodes, normalizedText, sameRowPosition, subtreeSnapshot } from './snapshot.js';
+import { childFlowText, comparisonRoot, containsEntry, contentSnapshot, contentSnapshotSteps, entryText, isFlowBoundary, mappedPreviewNodes, normalizedText, sameRowPosition, subtreeSnapshot } from './snapshot.js';
 
 const CONFIRMED = 'confirmed';
 const DO_NOT_INFER = 'do-not-infer';
@@ -478,7 +478,7 @@ function verifiedRegionRoots({ sourceDocument, source, values }, doc, subject, o
 }
 
 // Follow an unchanged author-text witness across a crossed row, without rebuilding a row's markup.
-export function anchoredRowMove(before, after, move, previous, next, selectors, sourceChanges) {
+export function* anchoredRowMove(before, after, move, previous, next, selectors, sourceChanges) {
     const { from, offset, order } = move, to = from + offset;
     const first = Math.min(from, to), last = Math.max(from, to);
     const reordered = order.slice();
@@ -490,12 +490,14 @@ export function anchoredRowMove(before, after, move, previous, next, selectors, 
     // Check uniqueness across the page, while requiring the actual witness inside the normal comparison root.
     const docs = [previous, next], main = docs.map(comparisonRoot);
     const sources = [before.sourceDocument, after.sourceDocument];
-    const snapshots = [...sources.map((doc, i) => contentSnapshot(doc, docs[i], selectors, doc.body)),
-        ...docs.map((doc) => contentSnapshot(doc, doc, selectors, doc.body))];
+    const snapshots = [];
+    for (const [i, doc] of sources.entries()) snapshots.push(yield* contentSnapshotSteps(doc, docs[i], selectors, doc.body));
+    for (const doc of docs) snapshots.push(yield* contentSnapshotSteps(doc, doc, selectors, doc.body));
     if (snapshots.some((snapshot) => !snapshot)) return null;
     const anchors = snapshots.map((root) => uniqueRowAnchors(root, labels));
     const points = new Map();
     for (const label of labels) {
+        yield;
         const hits = anchors.map((map) => map.get(label));
         if (hits.some((hit) => !hit)) continue;
         const entries = hits.map(({ entry }) => entry);

@@ -67,6 +67,97 @@ async function browserTests() {
         await scrolling.restore(next, target);
         if (next.defaultView.scrollY <= 0) throw new Error('Reveal the off-screen change.');
     });
+    await check('following completes a long comparison without dropping a large captured response', async (scrolling, doc) => {
+        const beforeMain = '<template>' + 'x'.repeat(1024 * 1024 + 1) + '</template>';
+        const content = (text) => '<p>Repeated content</p>'.repeat(100) + '<p id="edited">' + text + '</p>';
+        const options = { captured: true, beforeMain };
+        const previous = await doc(content('Old text'), options);
+        const next = await doc(content('Edited text'), options);
+        const comparison = createPreviewComparison(defaults, undefined, { cooperative: true });
+        const now = performance.now, yieldTask = scheduler.yield;
+        let ticks = 0, yields = 0;
+        // Force many slices deterministically instead of depending on how fast the host runs.
+        performance.now = () => ++ticks / 24;
+        scheduler.yield = () => { yields++; return yieldTask.call(scheduler); };
+        try {
+            await comparison.capture(previous);
+            await comparison.capture(next);
+            const target = await comparison.findChange(previous, next);
+            equal(target, next.querySelector('#edited'), 'A large source and many slices still find the edited node.');
+            if (yields <= 3) throw new Error('Work must yield beyond its three initial capture/match turns.');
+            await scrolling.restore(next, target);
+            if (next.defaultView.scrollY <= 0) throw new Error('Reveal the off-screen edit.');
+        } finally {
+            performance.now = now;
+            scheduler.yield = yieldTask;
+        }
+    });
+    await check('ambiguity scoring yields inside a large set of equally supported changes', async (scrolling, doc) => {
+        const repeated = (edited) => Array.from({ length: 128 }, (_, i) =>
+            `<div id="item-${i}">${edited ? 'Omega<span></span>' : '<span>Alpha</span>'}</div>`).join('');
+        const previous = await doc(repeated(false)), next = await doc(repeated(true));
+        const comparison = createPreviewComparison(defaults, undefined, { cooperative: true });
+        await comparison.capture(previous, { copy: { type: 'text', value: 'Alpha' } });
+        await comparison.capture(next, { copy: { type: 'text', value: 'Omega' } });
+        const includes = Array.prototype.includes, now = performance.now, yieldTask = scheduler.yield;
+        let checks = 0, last = 0, largest = 0;
+        const record = () => { largest = Math.max(largest, checks - last); last = checks; };
+        // Count hint-to-hint comparisons as simulated time, independent of CPU speed.
+        Array.prototype.includes = function(value, ...args) {
+            if (value?.fullBefore === 'Alpha' && value.fullAfter === 'Omega') checks++;
+            return includes.call(this, value, ...args);
+        };
+        performance.now = () => checks / 64;
+        scheduler.yield = () => { record(); return yieldTask.call(scheduler); };
+        try {
+            equal(await comparison.findChange(previous, next), null, 'Tied locations still preserve scroll position.');
+            record();
+            if (largest > 512) throw new Error(`Scoring made ${largest} hint comparisons without yielding.`);
+        } finally {
+            Array.prototype.includes = includes;
+            performance.now = now;
+            scheduler.yield = yieldTask;
+        }
+    });
+    for (const replaceRoot of [false, true]) await check(`a capture survives frontend ${replaceRoot ? 'root replacement' : 'widget removal'} between slices`, async (scrolling, doc) => {
+        const body = (text) => `<p>Unchanged sibling</p><p id="edited">${text}</p>`;
+        const previous = await doc(body('Old text'));
+        const next = await doc('<div id="skeleton">Loading widget</div>' + body('New text'));
+        const comparison = createPreviewComparison(defaults, undefined, { cooperative: true });
+        const before = { copy: { type: 'text', value: 'Old text' } }, after = { copy: { type: 'text', value: 'New text' } };
+        await comparison.capture(previous, before);
+        const root = next.querySelector('main'), read = root.getAttribute;
+        const now = performance.now, yieldTask = scheduler.yield;
+        let checkpoint = false, changed = false;
+        root.getAttribute = function(name) {
+            if (name === 'data-mtflpp-node') checkpoint = true;
+            return read.call(this, name);
+        };
+        performance.now = () => checkpoint && !changed ? 5 : 0;
+        scheduler.yield = async () => {
+            await yieldTask.call(scheduler);
+            if (checkpoint && !changed) {
+                changed = true;
+                if (replaceRoot) {
+                    const replacement = next.createElement('main');
+                    replacement.innerHTML = body('New text');
+                    root.replaceWith(replacement);
+                } else root.querySelector('#skeleton').remove();
+            }
+        };
+        try { await comparison.capture(next, after); }
+        finally {
+            delete root.getAttribute;
+            performance.now = now;
+            scheduler.yield = yieldTask;
+        }
+        equal(changed, true, 'Mutate in a separate task during capture.');
+        if (replaceRoot) {
+            equal(await comparison.findChange(previous, next), null, 'Do not use a snapshot of a detached root.');
+            await comparison.capture(next, after);
+        }
+        equal(await comparison.findChange(previous, next), next.querySelector('#edited'), 'Follow the edit, not the widget or its container.');
+    });
     await check('content changes win over incidental ancestor presentation changes', async (scrolling, doc) => {
         const previous = await doc(content());
         await scrolling.restore(previous);
@@ -1986,7 +2077,7 @@ async function browserTests() {
     });
     await check('comparison exposes only capture and single-element identification; scrolling owns no snapshots', async (frame, doc) => {
         equal(Object.keys(frame.comparison).sort().join(','), 'capture,findChange', 'No snapshot/candidate API escapes.');
-        equal(Object.keys(frame.scrolling).sort().join(','), 'keepInView,remember,restore', 'Scroll presentation has no comparison lifecycle.');
+        equal(Object.keys(frame.scrolling).sort().join(','), 'keepInView,remember,restore,watchInput', 'Scroll presentation has no comparison lifecycle.');
         const before = await doc(content('Hello'), { captured: true });
         const after = await doc(content('Welcome'), { captured: true });
         equal(frame.comparison.findChange(before, after), null, 'Only explicit frame capture may establish a baseline.');
@@ -2520,6 +2611,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 633, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 637, virtualTimeBudget: 60000,
     });
 });

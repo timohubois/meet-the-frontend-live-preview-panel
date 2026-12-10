@@ -64,6 +64,36 @@ function fixture() {
     return { controls, state, mounts, calls, nodes, icons, body, panel };
 }
 
+test('repeated editing status does not synchronously re-render unchanged controls', () => {
+    const h = fixture();
+    const busy = { ...h.state, busy: true, canRefresh: false };
+    h.controls.update(busy);
+    const rendered = h.mounts[0].renders;
+    h.controls.update({ ...busy });
+    h.controls.update({ ...busy });
+    assert.equal(h.mounts[0].renders, rendered);
+    h.controls.update(h.state);
+    assert.equal(h.mounts[0].renders, rendered + 1, 'The ready state still renders.');
+});
+
+test('equal placeholder and notice content stay mounted while changed content is rendered', () => {
+    const h = fixture();
+    const state = { ...h.state, hasPreview: false, canRefresh: false,
+        empty: { heading: 'Loading', description: 'Preparing', busy: true },
+        notice: { heading: 'Window could not move', status: 'info', dismissible: true },
+    };
+    h.controls.update(state);
+    const rendered = h.mounts[0].renders;
+    h.controls.update({ ...state, empty: { ...state.empty }, notice: { ...state.notice } });
+    assert.equal(h.mounts[0].renders, rendered);
+    h.controls.update({ ...state, empty: { ...state.empty, description: 'Waiting for editor' } });
+    assert.equal(h.mounts[0].renders, rendered + 1);
+    assert.equal(h.nodes('Placeholder')[0].props.instructions, 'Waiting for editor');
+    h.controls.update({ ...state, empty: { ...state.empty, description: 'Waiting for editor' }, notice: null });
+    assert.equal(h.mounts[0].renders, rendered + 2);
+    assert.equal(h.nodes('Notice').length, 0);
+});
+
 test('the PiP menu action delegates to the window owner', () => {
     const h = fixture();
     h.nodes('MenuItem').find(({ props }) => props['data-action'] === 'pip').props.onClick();

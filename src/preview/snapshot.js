@@ -1,9 +1,11 @@
+import { finishWork } from './work.js';
+
 // The payload is data from this verified response, never inserted into the live DOM or executed.
 export function sourceDocument(doc) {
+    const marker = doc.querySelector('meta[name="meet-the-frontend-live-preview-panel"]');
+    const payload = marker?.getAttribute('data-mtflpp-source');
+    if (!payload) return null;
     try {
-        const marker = doc.querySelector('meta[name="meet-the-frontend-live-preview-panel"]');
-        const payload = marker?.getAttribute('data-mtflpp-source');
-        if (!payload) return null;
         const html = JSON.parse(payload);
         if (typeof html !== 'string') return null;
         const source = new DOMParser().parseFromString(html, 'text/html');
@@ -15,8 +17,12 @@ export function comparisonRoot(doc) {
     return doc.querySelector('main, [role="main"]') || doc.querySelector('article') || doc.body;
 }
 
+export function contentSnapshot(doc, live, excludedSelectors, root) {
+    return finishWork(contentSnapshotSteps(doc, live, excludedSelectors, root));
+}
+
 // Compare content and presentation without theme/field knowledge or viewport-dependent geometry.
-export function contentSnapshot(doc, live, excludedSelectors, root = comparisonRoot(doc)) {
+export function* contentSnapshotSteps(doc, live, excludedSelectors, root = comparisonRoot(doc)) {
     if (!root) return null;
     // Validate CSS once per cached snapshot, not for every node. Bad extension selectors remain inert.
     const excluded = excludedSelectors.filter((selector) => {
@@ -24,25 +30,33 @@ export function contentSnapshot(doc, live, excludedSelectors, root = comparisonR
         try { root.matches(selector); return true; }
         catch { return false; }
     }).join(', ');
-    const contentRoot = subtreeSnapshot(root, excluded, doc !== live ? mappedPreviewNodes(live) : undefined);
+    const targets = doc !== live ? yield* mappedPreviewNodeSteps(live) : undefined;
+    const contentRoot = yield* subtreeSnapshotSteps(root, excluded, targets);
     if (!contentRoot) return null;
     // Ancestor attributes can control layout; their unrelated siblings/text are not preview content.
     let snapshot = contentRoot;
     const target = contentRoot.node;
     for (let node = root.parentElement; node; node = node.parentElement) {
+        yield;
         const parent = snapshotEntry(node, target, node.localName);
         parent.children = [snapshot];
         parent.parts = [snapshot];
         snapshot = parent;
     }
+    if (!root.isConnected || root.ownerDocument !== doc) return null;
     snapshot.excluded = excluded;
     snapshot.contentRoot = contentRoot;
     return snapshot;
 }
 
 export function mappedPreviewNodes(doc) {
+    return finishWork(mappedPreviewNodeSteps(doc));
+}
+
+function* mappedPreviewNodeSteps(doc) {
     const targets = new Map();
     for (const node of doc.querySelectorAll('[data-mtflpp-node]')) {
+        yield;
         const key = node.getAttribute('data-mtflpp-node');
         // Cloned markers are ambiguous; never silently choose the first matching widget.
         targets.set(key, targets.has(key) ? null : node);
@@ -51,10 +65,17 @@ export function mappedPreviewNodes(doc) {
 }
 
 export function subtreeSnapshot(root, excluded, targets) {
-    const entries = new Map();
+    return finishWork(subtreeSnapshotSteps(root, excluded, targets));
+}
+
+export function* subtreeSnapshotSteps(root, excluded, targets) {
+    const doc = root.ownerDocument, entries = new Map();
+    // A live cursor can lose the remaining siblings if a widget removes its current node between slices.
     for (const node of [root, ...root.querySelectorAll('*')]) {
-        if (excluded && node.closest(excluded)) continue;
-        const ownText = [...node.childNodes].filter((child) => child.nodeType === 3).map((child) => child.textContent);
+        yield;
+        if (!root.contains(node) || (excluded && node.closest(excluded))) continue;
+        const parts = [...node.childNodes].map((child) => child.nodeType === 3 ? child.textContent : child);
+        const ownText = parts.filter((part) => typeof part === 'string');
         const text = normalizedText(ownText.join(' '));
         const media = ['img', 'source', 'video', 'audio', 'iframe'].includes(node.localName)
             ? ['src', 'srcset', 'poster'].map((name) => node.getAttribute(`data-${name}`) || node.getAttribute(name) || '')
@@ -68,16 +89,18 @@ export function subtreeSnapshot(root, excluded, targets) {
         entry.text = text;
         entry.rawText = ownText.join('');
         entry.media = [...media, background];
+        entry.parts = parts;
         entry.parent = entries.get(node.parentElement);
         entries.set(node, entry);
         entry.parent?.children.push(entry);
     }
-    // Preserve text-node order without duplicating every ancestor's complete text.
-    for (const [node, entry] of entries) {
-        entry.parts = [...node.childNodes].map((child) => child.nodeType === 3 ? child.textContent : entries.get(child))
-            .filter((part) => part !== undefined);
+    // Resolve the captured child order without rereading a possibly changed DOM.
+    for (const entry of entries.values()) {
+        yield;
+        entry.parts = entry.parts.map((part) => typeof part === 'string' ? part : entries.get(part))
+            .filter((part) => typeof part === 'string' || part?.parent === entry);
     }
-    return entries.get(root);
+    return root.isConnected && root.ownerDocument === doc ? entries.get(root) : null;
 }
 
 function presentationAttributes(node) {

@@ -572,8 +572,8 @@
 .mtflpp-dragging iframe {
     pointer-events: none;
 }
-.mtflpp-window-dragging,
-.mtflpp-window-dragging * {
+.mtflpp-dragging,
+.mtflpp-dragging * {
     cursor: var(--mtflpp-drag-cursor) !important;
     -webkit-user-select: none !important;
     user-select: none !important;

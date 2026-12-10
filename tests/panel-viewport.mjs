@@ -851,6 +851,22 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
         frame.contentDocument.addEventListener('wheel', (event) => { if (event.isTrusted) wheels++; }, {passive:true});
         Object.assign(window, {canvas,frame,viewport,preview,reports,createPreviewScroll});
         window.canvasInputState = () => ({pan:canvas.scrollTop,panX:canvas.scrollLeft,page:frame.contentWindow.scrollY,pageX:frame.contentWindow.scrollX,width:frame.contentWindow.innerWidth,height:frame.contentWindow.innerHeight,zoom:viewport.zoomPercent,wheels});
+        window.refreshPreviewFixture = () => {
+            const panel = document.querySelector('.mtflpp-panel').cloneNode(true);
+            const canvas = panel.querySelector('.mtflpp-canvas'), stage = panel.querySelector('.mtflpp-stage');
+            stage.replaceChildren();
+            document.body.append(panel);
+            const viewport = createPreviewViewport(panel.querySelector('.mtflpp-viewport'), stage,
+                panel.querySelector('.mtflpp-dimensions'), { fit: 'custom', customZoom: 200 });
+            const view = { stage, canvas, followChanges: true, canvasTarget: viewport.canvasTarget,
+                watchCanvasPan: viewport.watchCanvasPan, clearPreview: () => stage.replaceChildren() };
+            const scrolling = createPreviewScroll(), reports = [];
+            const preview = createPreviewFrame(view, scrolling, { title: 'Preview' }, (text, state = 'loading') => reports.push(state));
+            const load = (path, follow, beforeReveal) => preview.load(location.origin + path + '?mtflpp_token=trusted-scroll',
+                () => true, () => follow, undefined, beforeReveal);
+            return { panel, canvas, stage, viewport, scrolling, preview, reports, load,
+                close() { preview.clear(); viewport.beforeMove(); panel.remove(); } };
+        };
         </script>`;
     await withChromiumPage(html, async ({ args }) => {
         const pending = new Map();
@@ -859,6 +875,7 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
             ['/edit-before', editPage('Original')], ['/edit-after', editPage('Changed')],
             ['/unmarked', page.replace(/<meta[^>]+>/, '')], ['/plain', 'Native text output'],
             ['/rewrite', '<!doctype html><script>history.replaceState(null, "", "/unmarked")</script><main>Rewritten URL</main>']]);
+        let heldEdit;
         const server = createServer((request, response) => {
             const path = new URL(request.url, 'http://localhost').pathname;
             const redirect = {
@@ -873,6 +890,7 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
                 return;
             }
             response.setHeader('Content-Type', path === '/plain' ? 'text/plain' : modules.has(path) ? 'text/javascript' : 'text/html');
+            if (path === '/edit-held') { heldEdit = response; return; }
             response.end(responses.get(path) ?? '');
         });
         const rejectPending = (error) => {
@@ -1157,17 +1175,7 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
                 await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
                 try {
                     const result = await evaluate(`(async () => {
-                        const { createPreviewViewport } = await import('/src/panel/viewport.js');
-                        const { createPreviewFrame } = await import('/src/preview/frame.js');
-                        const panel = document.querySelector('.mtflpp-panel').cloneNode(true);
-                        document.body.append(panel);
-                        const canvas = panel.querySelector('.mtflpp-canvas'), stage = panel.querySelector('.mtflpp-stage');
-                        stage.replaceChildren();
-                        const viewport = createPreviewViewport(panel.querySelector('.mtflpp-viewport'), stage,
-                            panel.querySelector('.mtflpp-dimensions'), { fit: 'custom', customZoom: 200 });
-                        const view = { stage, followChanges: true, canvasTarget: viewport.canvasTarget, clearPreview: () => stage.replaceChildren() };
-                        const preview = createPreviewFrame(view, createPreviewScroll(), { title: 'Preview' }, () => {});
-                        const load = (path, follow) => preview.load(location.origin + path + '?mtflpp_token=trusted-scroll', () => true, () => follow);
+                        const { canvas, stage, viewport, load, close } = refreshPreviewFixture();
                         try {
                             await load('/edit-before', false);
                             const results = [];
@@ -1182,7 +1190,7 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
                                     visible: viewport.canvasTarget(next, rect, { fitTarget: true }).visible });
                             }
                             return results;
-                        } finally { preview.clear(); viewport.beforeMove(); panel.remove(); }
+                        } finally { close(); }
                     })()`);
                     assert.deepEqual(result, [
                         { pan: 350, correctedPan: 100, page: 1000, visible: true },
@@ -1190,6 +1198,150 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
                         { pan: 70, correctedPan: 70, page: 1000, visible: true },
                     ], 'Pan just enough to reveal the edit without moving the page or shifting an already visible edit.');
                 } finally { await send('Emulation.setEmulatedMedia', { features: [] }); }
+            });
+            for (const phase of ['navigation', 'comparison']) await t.test(`trusted canvas panning during ${phase} takes priority over following a refresh`, async () => {
+                await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+                try {
+                    await evaluate(`(async () => {
+                        const h = window.panOnRefresh = refreshPreviewFixture();
+                        await h.load('/edit-before', false);
+                        h.previous = h.stage.firstElementChild;
+                        h.previous.contentWindow.scrollTo(0, 1050);
+                        h.canvas.focus({ preventScroll: true });
+                        let checks = 0;
+                        const beforeReveal = ${phase === 'comparison'} ? () => {
+                            if (++checks === 2) return new Promise(resolve => { h.release = resolve; });
+                        } : undefined;
+                        h.done = h.load(${JSON.stringify(phase === 'navigation' ? '/edit-held' : '/edit-after')}, true, beforeReveal);
+                    })()`);
+                    if (phase === 'navigation') {
+                        for (let i = 0; i < 100 && !heldEdit; i++) await delay(10);
+                        assert.ok(heldEdit, 'The replacement GET is waiting for its response.');
+                    } else await waitFor('panOnRefresh.release');
+                    await key('PageDown', 34, 'panOnRefresh.canvas.scrollTop > 150');
+                    const pan = await evaluate('panOnRefresh.canvas.scrollTop');
+                    heldEdit?.end(editPage('Changed'));
+                    const result = await evaluate(`(async () => {
+                        const h = panOnRefresh;
+                        const oldVisible = h.stage.querySelector('iframe:not(.mtflpp-loading)') === h.previous;
+                        h.release?.(); await h.done;
+                        const next = h.stage.firstElementChild;
+                        return { oldVisible, pan: h.canvas.scrollTop, page: next.contentWindow.scrollY,
+                            text: next.contentDocument.querySelector('#edit').textContent };
+                    })()`);
+                    assert.deepEqual(result, { oldVisible: true, pan, page: 1050, text: 'Changed' });
+                } finally {
+                    await evaluate('window.panOnRefresh?.close(); window.panOnRefresh?.release?.(); delete window.panOnRefresh;');
+                    if (heldEdit && !heldEdit.writableEnded) heldEdit.end();
+                    heldEdit = undefined;
+                    await send('Emulation.setEmulatedMedia', { features: [] });
+                }
+            });
+            for (const manualPan of [false, true]) await t.test(`cropped zoom ${manualPan ? 'respects a native pan before resizing' : 'still follows the edit after resizing'}`, async () => {
+                await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+                let first;
+                try {
+                    const point = await evaluate(`(async () => {
+                        const h = window.resizeOnRefresh = refreshPreviewFixture();
+                        Object.assign(h.panel.style, { width: '480px', height: '340px' });
+                        h.viewport.setZoom(100);
+                        await h.load('/edit-before', false);
+                        h.previous = h.stage.firstElementChild;
+                        h.canvas.scrollTop = 500;
+                        h.startPan = h.canvas.scrollTop;
+                        h.done = h.load('/edit-held', true);
+                        const box = h.canvas.getBoundingClientRect();
+                        const gutter = h.canvas.offsetWidth - h.canvas.clientWidth;
+                        return { x: box.right - gutter / 2, y: box.top + box.height / 2, gutter, pan: h.startPan };
+                    })()`);
+                    for (let i = 0; i < 100 && !heldEdit; i++) await delay(10);
+                    first = heldEdit;
+                    assert.ok(first && point.pan >= 500, 'Start with a panned canvas and a held replacement GET.');
+                    if (manualPan) {
+                        // A native scrollbar can move without dispatching a DOM pointer or key event.
+                        assert.ok(point.gutter > 0, 'Use the native scrollbar of the cropped canvas.');
+                        const { x, y } = point;
+                        for (const type of ['mousePressed', 'mouseReleased']) {
+                            await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+                        }
+                        await waitFor('resizeOnRefresh.canvas.scrollTop !== resizeOnRefresh.startPan');
+                    }
+                    const before = await evaluate(`(async () => {
+                        const h = resizeOnRefresh;
+                        const panned = h.canvas.scrollTop;
+                        h.preview.setGeometryBusy(true);
+                        h.panel.style.height = '740px';
+                        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                        return { panned, clamped: h.canvas.scrollTop,
+                            oldVisible: h.stage.firstElementChild === h.previous && h.stage.childElementCount === 1 };
+                    })()`);
+                    assert.ok(before.oldVisible, 'Keep the old preview and remove the hidden navigation during resize.');
+                    assert.ok(before.clamped < before.panned, 'The viewport should clamp the pan as the panel grows.');
+                    assert.equal(heldEdit, first, 'Do not retry the GET until the resize ends.');
+                    heldEdit = undefined;
+                    await evaluate('resizeOnRefresh.preview.setGeometryBusy(false)');
+                    for (let i = 0; i < 100 && !heldEdit; i++) await delay(10);
+                    assert.ok(heldEdit && heldEdit !== first, 'Retry the interrupted navigation.');
+                    heldEdit.end(editPage('Changed'));
+                    const result = await evaluate(`(async () => {
+                        const h = resizeOnRefresh;
+                        await h.done;
+                        const next = h.stage.firstElementChild, edit = next.contentDocument.querySelector('#edit');
+                        return { pan: h.canvas.scrollTop, page: next.contentWindow.scrollY, text: edit.textContent,
+                            visible: h.viewport.canvasTarget(next, edit.getBoundingClientRect()).visible };
+                    })()`);
+                    assert.equal(result.text, 'Changed');
+                    if (manualPan) {
+                        assert.equal(result.page, 0, 'A real pan before the resize still takes priority after the retry.');
+                        assert.equal(result.pan, before.clamped);
+                    } else {
+                        assert.ok(result.page > 0 && result.visible, 'Layout-induced clamping does not veto following the edit.');
+                    }
+                } finally {
+                    await evaluate('window.resizeOnRefresh?.close(); delete window.resizeOnRefresh;');
+                    if (first && !first.writableEnded) first.end();
+                    if (heldEdit && !heldEdit.writableEnded) heldEdit.end();
+                    heldEdit = undefined;
+                    await send('Emulation.setEmulatedMedia', { features: [] });
+                }
+            });
+            for (const supersede of [false, true]) await t.test(`a gesture after the swap ${supersede ? 'drops a superseded reveal' : 'defers following without reloading'}`, async () => {
+                await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+                try {
+                    await evaluate(`(async () => {
+                        const h = window.lateGesture = refreshPreviewFixture();
+                        await h.load('/edit-before', false);
+                        const restore = h.scrolling.restore;
+                        h.scrolling.restore = (doc, target, ...options) => {
+                            if (target && !h.incoming) {
+                                h.incoming = h.stage.querySelector('iframe:not(.mtflpp-loading)');
+                                h.preview.setGeometryBusy(true);
+                            }
+                            return restore(doc, target, ...options);
+                        };
+                        h.done = h.load('/edit-after', true);
+                    })()`);
+                    await waitFor('lateGesture.incoming');
+                    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))');
+                    assert.deepEqual(await evaluate('[lateGesture.reports.at(-1), lateGesture.incoming.contentWindow.scrollY]'), ['loading', 0]);
+                    const result = await evaluate(`(async () => {
+                        const h = lateGesture;
+                        const completed = ${supersede} ? h.load('/edit-before', true) : h.done;
+                        if (${supersede}) await h.done;
+                        const beforeRelease = h.incoming.contentWindow.scrollY;
+                        h.preview.setGeometryBusy(false);
+                        await completed;
+                        const next = h.stage.firstElementChild;
+                        return { beforeRelease, count: h.stage.childElementCount, same: next === h.incoming,
+                            scrolled: next.contentWindow.scrollY > 0, text: next.contentDocument.querySelector('#edit').textContent,
+                            state: h.reports.at(-1) };
+                    })()`);
+                    assert.deepEqual(result, { beforeRelease: 0, count: 1, same: !supersede,
+                        scrolled: true, text: supersede ? 'Original' : 'Changed', state: 'ready' });
+                } finally {
+                    await evaluate('window.lateGesture?.close(); delete window.lateGesture;');
+                    await send('Emulation.setEmulatedMedia', { features: [] });
+                }
             });
             await t.test('trusted wheel input takes priority over pending breakpoint following', async () => {
                 await evaluate(`(async () => {

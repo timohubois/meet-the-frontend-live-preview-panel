@@ -21,6 +21,7 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
         onRefresh: refreshPreview,
         onRetry: (takeOver) => takeOver ? startPreview(true) : refreshPreview(),
         beforeViewportChange: (viewport) => frames.beforeViewportChange(viewport),
+        onGeometryBusy: (busy) => frames.setGeometryBusy(busy),
         beforeMove: discardFrames,
         afterMove: () => { if (previewActive) refreshPreview(); },
     });
