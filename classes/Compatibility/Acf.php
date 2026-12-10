@@ -59,6 +59,8 @@ final class Acf
             return [];
         }
         $repeaters = [];
+        $hadPost = array_key_exists('post', $GLOBALS);
+        $post = $GLOBALS['post'] ?? null;
         // ACF saves _<storage path> => field key, even when a repeater sits inside another field.
         foreach ($meta as $key => $values) {
             $reference = $values[0] ?? null;
@@ -67,7 +69,17 @@ final class Acf
             ) {
                 continue;
             }
-            $field = acf_get_field($reference);
+            // Native field loading runs callbacks, including for nested fields, before meta boxes render.
+            // Reading merge state must not leave the caller's global post replaced by a callback.
+            try {
+                $field = acf_get_field($reference);
+            } finally {
+                if ($hadPost) {
+                    $GLOBALS['post'] = $post;
+                } else {
+                    unset($GLOBALS['post']);
+                }
+            }
             if (($field['type'] ?? '') === 'repeater' && !empty($field['pagination']) && !empty($field['sub_fields'])) {
                 $repeaters[substr($key, 1)] = true;
             }
