@@ -1363,6 +1363,21 @@ test('temporary viewport fitting does not lose the preferred custom size or posi
     assert.equal(h.writes.length, 0);
 });
 
+test('resizing after the viewport shrinks past the pinned corner preserves the preferred size', () => {
+    const saved = { bounds: { x: 560, y: 480, width: 480, height: 300 }, dock: null, anchor: 'right', expanded: false };
+    let width = 1200, height = 900;
+    const geometry = createPanelGeometry(saved, () => ({ left: 0, top: 0, right: width, bottom: height, width, height }));
+    const start = { ...geometry.compactRect(), preferredBounds: saved.bounds };
+    width = 400;
+    height = 350;
+    geometry.resize(start, 'se', 15, 15);
+    assert.deepEqual(geometry.layout, saved, 'A stale resize anchor must not produce a negative saved size.');
+    assert.deepEqual(geometry.compactRect(), { x: 0, y: 50, width: 400, height: 300 });
+    width = 1200;
+    height = 900;
+    assert.deepEqual(geometry.compactRect(), saved.bounds, 'The same preferred box returns when it fits again.');
+});
+
 test('reset restores compact default size and bottom-right position', () => {
     const h = fixture(true, { layout: layout({ expanded: true }) });
     h.actions.reset();
