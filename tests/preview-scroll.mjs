@@ -124,6 +124,15 @@ async function browserTests() {
         equal(visits, 0, 'Skip the entire excluded subtree, not just its root.');
         equal(frame.comparison.findChange(previous, next), next.querySelector('p'), 'Capture following siblings normally.');
     });
+    for (const captured of [false, true]) await check(`direct text can move across an unchanged inline child, captured=${captured}`, async (frame, doc) => {
+        const previous = await doc('<p>First <em>second</em></p>', { captured });
+        const next = await doc('<p><em>second</em>First </p>', { captured });
+        equal(frame.findTarget(previous, next), next.querySelector('p'), 'Moving text changes the reading order.');
+        const withSpace = await doc('<p><em>second</em> First</p>', { captured });
+        equal(frame.findTarget(previous, withSpace), withSpace.querySelector('p'), 'Moving the separating space is not a spacing-only change.');
+        const unchanged = await doc('<p>First <!-- incidental comment --><em>second</em></p>', { captured });
+        equal(frame.findTarget(previous, unchanged), null, 'A non-rendered comment does not move the text.');
+    });
     for (const replaceRoot of [false, true]) await check(`a capture survives frontend ${replaceRoot ? 'root replacement' : 'widget removal'} between slices`, async (scrolling, doc) => {
         const body = (text) => `<p>Unchanged sibling</p><p id="edited">${text}</p>`;
         const previous = await doc(body('Old text'));
@@ -2669,6 +2678,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 652, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 654, virtualTimeBudget: 60000,
     });
 });

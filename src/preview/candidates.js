@@ -1,3 +1,4 @@
+import { entryText, normalizedText } from './snapshot.js';
 import { finishWork } from './work.js';
 
 // Align captured entries. Row moves can supply a verifier for live evidence.
@@ -47,6 +48,7 @@ function couldBeSeparateReplacements(before, after) {
 
 export function* candidateSteps(previous, next, rowVerifier) {
     const identities = new Map(), keys = new Map(), presentationKeys = new Map(), exactKeys = new Map(), candidates = [];
+    const flowText = new Map();
     function intern(value) {
         const signature = JSON.stringify(value);
         let key = identities.get(signature);
@@ -97,7 +99,18 @@ export function* candidateSteps(previous, next, rowVerifier) {
         yield;
         if (!before || !after) return;
         if (before.signature !== after.signature) candidates.push({ kind: 'content', before, after });
-        else if (before.rawText !== after.rawText) candidates.push({ kind: 'content', before, after, spacing: true });
+        else {
+            let spacing = before.rawText !== after.rawText;
+            if (before.text && before.children.length && contentKey(before) === contentKey(after)
+                && (spacing || before.parts.length !== after.parts.length || before.parts.some((part, i) =>
+                    (typeof part === 'string' || typeof after.parts[i] === 'string') && part !== after.parts[i]))) {
+                // Direct text and its separating space can move across an unchanged inline child.
+                const old = normalizedText(entryText(before, flowText)), next = normalizedText(entryText(after, flowText));
+                if (old !== next) spacing = old.replace(/\s/g, '') === next.replace(/\s/g, '');
+                if (old !== next && !spacing) candidates.push({ kind: 'content', before, after });
+            }
+            if (spacing) candidates.push({ kind: 'content', before, after, spacing: true });
+        }
         const referenceOnly = before.presentation === after.presentation;
         if (!referenceOnly || before.references !== after.references) {
             candidates.push({ kind: 'attributes', before, after, referenceOnly });
