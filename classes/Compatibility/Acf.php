@@ -34,7 +34,7 @@ final class Acf
         }
         $config['acfEnabled'] = true;
         $config['strings']['nativePreviewAcf'] = __(
-            'Some rows in the editor are out of date after using WordPress Preview.',
+            'Some saved rows changed when you used the editor’s Preview button',
             'meet-the-frontend-live-preview-panel'
         );
         $config['strings']['nativePreviewAcfReload'] = __(

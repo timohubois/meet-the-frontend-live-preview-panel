@@ -103,29 +103,30 @@ export function createPreviewPanel(strings, {
     }
     setTitle(postTitle);
 
+    function nativeProgress() {
+        return current.text === strings.saving || current.text === strings.nativePreview;
+    }
+
     function presentation() {
         const { text, state, hasPreview, reason } = current;
-        if (state === 'handover') {
-            return { heading: text, description: '', note: strings.tabEdits };
-        }
+        if (state === 'handover') return { heading: text, description: strings.tabEdits };
         if (state === 'conflict') {
-            if (reason === 'stale-tab') return { heading: text, description: canReloadTab() ? '' : strings.staleTabHelp, note: '' };
-            if (reason === 'checking-takeover') return { heading: text, description: '', note: '' };
             const description = {
+                'other-tab': strings.tabEdits,
                 'handed-off': strings.handedOffHelp,
                 busy: strings.takeoverTimeoutHelp,
                 manual: strings.closeOtherHelp,
+                'stale-tab': canReloadTab() ? '' : strings.staleTabHelp,
             }[reason] || '';
-            const note = reason === 'manual' ? strings.manualSwitchHint : strings.tabEdits;
-            return { heading: text, description, note };
+            return { heading: text, description };
         }
-        if (state === 'input-wait') return { heading: strings.waitingForEditor, description: '', note: '' };
+        if (state === 'input-wait') return { heading: strings.waitingForEditor, description: '' };
         if (state === 'paused') {
-            return { heading: strings.pausedTitle, description: text, note: '' };
+            return { heading: reason === 'post-locked' ? strings.postLockedTitle : strings.pausedTitle, description: text };
         }
         if (state === 'error') return errorPresentation();
-        if (!hasPreview) return { heading: strings.loading, description: strings.preparing, note: '' };
-        return { heading: text, description: '', note: '' };
+        if (!hasPreview && !nativeProgress()) return { heading: strings.loading, description: strings.preparing };
+        return { heading: text, description: '' };
     }
 
     function errorPresentation() {
@@ -134,29 +135,25 @@ export function createPreviewPanel(strings, {
             return {
                 heading: strings.originMismatchTitle,
                 description: hasPreview ? `${text} ${strings.previousPreview}` : text,
-                note: '',
             };
         }
         if (reason === 'unavailable' || reason === 'browser') {
             const heading = reason === 'unavailable' ? strings.unavailableTitle : strings.browserTitle;
-            return { heading, description: text, note: '' };
+            return { heading, description: text };
         }
         if (reason === 'reload') {
-            return { heading: hasPreview ? strings.stopped : strings.couldNotStart, description: strings.reloadEditor, note: '' };
+            return { heading: hasPreview ? strings.stopped : strings.couldNotStart, description: strings.reloadEditor };
         }
-        if (reason === 'reload-before-save' || reason === 'unconfirmed') {
-            const description = reason === 'reload-before-save' ? strings.nativePreviewAcfReload : strings.reloadEditor;
-            return { heading: text, description, note: '' };
-        }
+        if (reason === 'reload-before-save') return { heading: text, description: strings.nativePreviewAcfReload };
+        if (reason === 'unconfirmed') return { heading: strings.pausedTitle, description: `${text} ${strings.reloadEditor}` };
         if (hasPreview) {
             return {
                 heading: canRetry || text === strings.failed ? strings.refreshFailed : text,
                 description: strings.previousPreview,
-                note: '',
             };
         }
-        if (canRetry) return { heading: strings.failed, description: strings.failedHelp, note: '' };
-        return { heading: strings.failed, description: text === strings.failed ? '' : text, note: '' };
+        if (canRetry) return { heading: strings.failed, description: strings.failedHelp };
+        return { heading: strings.failed, description: text === strings.failed ? '' : text };
     }
 
     function restoreFocus(focused, wasInside) {
@@ -262,11 +259,11 @@ export function createPreviewPanel(strings, {
         takeOverAction = canTakeOver && ['conflict', 'handover'].includes(state);
         empty.hidden = hasPreview;
         devicebar.hidden = !hasPreview;
-        const { heading, description, note } = presentation();
+        const { heading, description } = presentation();
         if (resetEmptyScroll) empty.scrollTop = 0;
         const redirect = state === 'ready' && !windowNotice ? redirectMessage() : '';
         // Placeholder announces its instructions; the live region supplies the heading without repeating them.
-        const announcement = hasPreview ? [heading, description, note, redirect].filter(Boolean).join(' ') : heading;
+        const announcement = hasPreview ? [heading, description, redirect].filter(Boolean).join(' ') : heading;
         if (status.textContent !== announcement) status.textContent = announcement;
         syncControls();
         if (previewChanged) responsiveViewport.layout();
@@ -371,7 +368,7 @@ export function createPreviewPanel(strings, {
         resize.hidden = !movable;
         for (const edge of resizeEdges) edge.hidden = !movable || !usableEdge(edge.dataset.resizeEdge);
         const retry = takeOverAction || (current.canRetry && ['error', 'conflict'].includes(current.state));
-        const loadingPreview = ['stale', 'loading'].includes(current.state) && current.text !== strings.saving;
+        const loadingPreview = ['stale', 'loading'].includes(current.state) && !nativeProgress();
         let loadingCopy;
         if (current.state === 'input-wait') loadingCopy = 'editor';
         else if (loadingPreview) loadingCopy = 'preview';

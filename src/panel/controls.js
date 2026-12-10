@@ -283,7 +283,6 @@ export function createPreviewControls(panel, strings, callbacks) {
                     h('span', { key: index, style: { '--mtflpp-line-index': index } }, line)),
             ),
         ),
-        empty.note && h('p', { className: 'mtflpp-empty-note' }, empty.note),
         empty.retry && h(Button, {
             key: 'retry', variant: 'primary', disabled: empty.disabled, onClick: callbacks.retry, 'data-action': 'retry',
         }, empty.action),

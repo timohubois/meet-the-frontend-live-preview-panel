@@ -454,6 +454,12 @@ test('pending, loading, ready and problem states keep refresh activity and acces
     assert.equal(status.textContent, panelStrings.waitingForEditor);
     assert.equal(h.state.empty.loadingCopy, 'editor');
     assert.equal(h.state.busy, false, 'Editor readiness is not a preview load.');
+    for (const heading of [panelStrings.saving, panelStrings.nativePreview]) {
+        h.view.report(heading, 'loading');
+        assert.equal(h.state.empty.heading, heading, 'Show what WordPress is doing before the preview can start.');
+        assert.equal(h.state.empty.description, '');
+        assert.equal(h.state.empty.loadingCopy, undefined, 'Native operations do not use preview loading copy.');
+    }
     h.view.report(panelStrings.updating, 'stale', { hasPreview: true });
     assert.equal(status.textContent, 'Updating preview…');
     assert.equal(h.state.busy, true, 'Show activity while changes wait for the debounced refresh.');
@@ -1211,15 +1217,15 @@ for (const hasPreview of [false, true]) {
 const postLockedMessage = (await readFile(new URL('../classes/LivePreview.php', import.meta.url), 'utf8'))
     .match(/'mtflpp_post_locked',\s*__\(\s*'([^']+)'/)[1];
 for (const hasPreview of [false, true]) {
-    test(`an edit lock points to native takeover without a retry with ${hasPreview ? 'a retained preview' : 'no preview'}`, () => {
+    test(`an edit lock is separate from preview switching with ${hasPreview ? 'a retained preview' : 'no preview'}`, () => {
         const h = fixture(true, { labels: panelStrings });
         const message = postLockedMessage;
         h.view.report(message, 'paused', { hasPreview, reason: 'post-locked', canRetry: false, canTakeOver: true });
         const content = hasPreview ? h.state.notice : h.state.empty;
-        assert.equal(content.heading, 'Preview paused');
-        assert.equal(content.description, 'Another user is editing this post. Take over editing to continue.');
-        assert.doesNotMatch(`${content.heading} ${content.description}`, /reload|copy any changes|couldn’t load|try again|retry/i);
-        assert.equal(content.retry, false, 'WordPress’s native takeover restarts the preview; no plugin action is needed.');
+        assert.equal(content.heading, 'Live preview is paused');
+        assert.equal(content.description, 'Someone else is editing this post.');
+        assert.doesNotMatch(`${content.heading} ${content.description}`, /take over|reload|copy any changes|couldn’t load|try again|retry/i);
+        assert.equal(content.retry, false, 'The edit lock must not offer a panel action.');
         assert.equal(content.close, false);
         assert.equal(h.state.canRefresh, false);
         if (hasPreview) {
@@ -1270,7 +1276,7 @@ for (const hasPreview of [false, true]) {
         const h = fixture(true, { labels: panelStrings });
         h.view.report(acfStrings.acfUnavailable, 'error', { hasPreview, reason: 'reload', canRetry: false });
         const content = hasPreview ? h.state.notice : h.state.empty;
-        assert.equal(content.heading, hasPreview ? 'Live preview stopped updating.' : 'Live preview couldn’t start.');
+        assert.equal(content.heading, hasPreview ? 'Live preview stopped updating.' : 'Live preview couldn’t start');
         assert.equal(content.description, 'Reload this editor page to restart live preview.');
         assert.equal(content.retry, false);
         assert.equal(content.close, !hasPreview, 'Keep the close action when no preview has loaded.');
@@ -1280,7 +1286,7 @@ for (const hasPreview of [false, true]) {
         const h = fixture(true, { labels: { ...panelStrings, ...acfStrings } });
         h.view.report(acfStrings.nativePreviewAcf, 'error', { hasPreview, reason: 'reload-before-save', canRetry: false });
         const content = hasPreview ? h.state.notice : h.state.empty;
-        assert.equal(content.heading, 'Some rows in the editor are out of date after using WordPress Preview.');
+        assert.equal(content.heading, 'Some saved rows changed when you used the editor’s Preview button');
         assert.equal(content.description, 'Reload this editor page before saving again.');
         assert.equal(content.retry, false);
         assert.equal(content.close, !hasPreview);
@@ -1289,30 +1295,38 @@ for (const hasPreview of [false, true]) {
 
 test('an unconfirmed save or WordPress Preview points to the native status without claiming failure', () => {
     const h = fixture(true, { labels: panelStrings });
-    for (const [message, heading] of [
-        [blockEditorStrings.nativeSaveFailed, 'Live preview couldn’t confirm the save. Check the editor for your save status.'],
-        [panelStrings.nativePreviewFailed, 'Live preview couldn’t tell if WordPress Preview was ready. Check the preview tab.'],
-    ]) {
-        h.view.report(message, 'error', { hasPreview: true, reason: 'unconfirmed', canRetry: false });
-        assert.equal(h.state.notice.heading, heading);
-        assert.equal(h.state.notice.description, panelStrings.reloadEditor);
-        assert.equal(h.state.notice.retry, false);
+    assert.match(panelStrings.nativePreviewFailed, /a separate browser tab shows your post/, 'Distinguish WordPress Preview from the live panel.');
+    for (const message of [blockEditorStrings.nativeSaveFailed, panelStrings.nativePreviewFailed]) {
+        for (const hasPreview of [false, true]) {
+            h.view.report(message, 'error', { hasPreview, reason: 'unconfirmed', canRetry: false });
+            const content = hasPreview ? h.state.notice : h.state.empty;
+            assert.equal(content.heading, 'Preview paused');
+            assert.equal(content.description, `${message} ${panelStrings.reloadEditor}`);
+            assert.equal(content.retry, false);
+        }
     }
 });
 
 test('switching tabs offers a separate action without a second progress indicator', () => {
     const h = fixture(true, { labels: panelStrings });
     h.view.report(panelStrings.conflict, 'conflict', { reason: 'other-tab', canTakeOver: true });
-    assert.equal(h.state.empty.heading, 'Live preview is active in another tab');
-    assert.equal(h.state.empty.description, '');
+    assert.equal(h.state.empty.heading, 'Live preview is open in another tab');
+    assert.equal(h.state.empty.description, panelStrings.tabEdits);
     assert.equal(h.state.empty.action, 'Use preview here');
     assert.equal(h.state.canRefresh, false);
     h.view.report(panelStrings.switchingPreview, 'handover', { hasPreview: true, canTakeOver: true });
     assert.equal(h.state.notice.heading, 'Switching live preview to this tab…');
     assert.equal(h.state.busy, false);
     h.view.report(panelStrings.closeOther, 'conflict', { reason: 'manual' });
+    assert.equal(h.state.empty.heading, 'Close the preview panel in the other tab');
+    assert.equal(h.state.empty.description, 'Leave the editor tab open. Then come back here and select “Start preview”.');
     assert.equal(h.state.empty.action, 'Start preview');
     assert.equal(h.state.canRefresh, false);
+    h.view.report(panelStrings.takeoverTimeout, 'conflict', { reason: 'busy', canTakeOver: true });
+    assert.equal(h.state.empty.heading, 'The preview hasn’t switched');
+    assert.equal(h.state.empty.description, 'Wait a moment and try again, or close the preview panel in the other tab.');
+    h.view.report(panelStrings.handedOff, 'conflict', { reason: 'handed-off', canTakeOver: true });
+    assert.equal(h.state.empty.description, 'The live preview is in the other tab. Switching it back here will pause it there.');
 });
 
 test('a stale takeover shows only the vetted reload-and-switch action', () => {
@@ -1321,14 +1335,43 @@ test('a stale takeover shows only the vetted reload-and-switch action', () => {
     assert.equal(h.state.empty.retry, false);
     h.view.report(panelStrings.staleTab, 'conflict', { reason: 'stale-tab', canRetry: false });
     assert.equal(h.state.empty.retry, false);
-    assert.equal(h.state.empty.heading, panelStrings.staleTab);
-    assert.equal(h.state.empty.description, panelStrings.staleTabHelp);
+    assert.equal(h.state.empty.heading, 'The saved post has changed since this tab opened');
+    assert.equal(h.state.empty.description, 'Your edits stay in this tab.');
     h.actions.retry();
     assert.deepEqual(h.retryCalls, []);
     h.view.report(panelStrings.staleTab, 'conflict', { reason: 'stale-tab', canRetry: true });
     assert.equal(h.state.empty.action, 'Reload and switch preview');
     h.actions.retry();
     assert.deepEqual(h.retryCalls, ['reload-takeover']);
+});
+
+test('dotted placeholders use short headlines without sentence-ending periods', () => {
+    const labels = { ...blockEditorStrings, ...acfStrings };
+    const h = fixture(true, { labels });
+    const cases = [
+        ['loading', '', labels.loading],
+        ['input-wait', '', labels.waitingForEditor],
+        ['handover', '', labels.switchingPreview],
+        ['conflict', 'checking-takeover', labels.checkingTakeover],
+        ['conflict', 'other-tab', labels.conflict],
+        ['conflict', 'handed-off', labels.handedOff],
+        ['conflict', 'busy', labels.takeoverTimeout],
+        ['conflict', 'manual', labels.closeOther],
+        ['conflict', 'stale-tab', labels.staleTab],
+        ['paused', 'post-locked', labels.postLockedTitle, postLockedMessage],
+        ['error', '', labels.failed],
+        ['error', 'browser', labels.browserTitle],
+        ['error', 'unavailable', labels.unavailableTitle],
+        ['error', 'origin-mismatch', labels.originMismatchTitle],
+        ['error', 'reload', labels.couldNotStart],
+        ['error', 'reload-before-save', labels.nativePreviewAcf],
+        ['error', 'unconfirmed', labels.pausedTitle, labels.nativeSaveFailed],
+    ];
+    for (const [state, reason, heading, text = heading] of cases) {
+        h.view.report(text, state, { reason });
+        assert.equal(h.state.empty.heading, heading, `${state} ${reason}`);
+        assert.doesNotMatch(heading, /\.$/, 'Use sentence punctuation in supporting text, not the headline.');
+    }
 });
 
 test('ordinary updates and native saving never replace a retained frame with a placeholder or success notice', () => {

@@ -488,7 +488,7 @@ final class LivePreview
             return new WP_Error(
                 'mtflpp_post_locked',
                 __(
-                    'Another user is editing this post. Take over editing to continue.',
+                    'Someone else is editing this post.',
                     'meet-the-frontend-live-preview-panel'
                 ),
                 ['status' => 409]

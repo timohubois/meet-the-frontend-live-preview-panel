@@ -679,13 +679,26 @@ async function nativeViewportControlTests(strings) {
                 check(hasGrid() && panel.querySelector('.mtflpp-placeholder[data-loading-copy="editor"]')
                     && panel.querySelector('.mtflpp-loading-lines').children.length === 6
                     && !loadingLines.isConnected, 'Editor readiness uses the shared grid and starts its own animation.');
-                controls.update({ ...state, busy: false,
-                    empty: { heading: strings.conflict, note: strings.tabEdits, retry: true, action: strings.takeOver } });
-                const takeover = panel.querySelector('[data-action="retry"]');
-                check(hasGrid() && !panel.querySelector('.mtflpp-loading-lines')
-                    && takeover?.textContent === strings.takeOver
-                    && takeover.previousElementSibling?.textContent === strings.tabEdits,
-                'Tab conflict keeps the grid and explains the native action without rotation.');
+                for (const [heading, description, action] of [
+                    [strings.conflict, strings.tabEdits, strings.takeOver],
+                    [strings.staleTab, '', strings.reloadTakeover],
+                    [strings.staleTab, strings.staleTabHelp, ''],
+                ]) {
+                    controls.update({ ...state, busy: false,
+                        empty: { heading, description, retry: Boolean(action), action } });
+                    const title = panel.querySelector('.mtflpp-empty-title');
+                    const help = panel.querySelector('.components-placeholder__instructions');
+                    const button = panel.querySelector('[data-action="retry"]');
+                    const gap = (above, below) => below.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
+                    check(hasGrid() && !panel.querySelector('.mtflpp-loading-lines') && title.textContent === heading,
+                        'Tab conflict keeps the grid without rotating the instructions.');
+                    check(!title.textContent.endsWith('.') && (help?.textContent || '') === description,
+                        'Use a headline without a period and one supporting text treatment.');
+                    if (help) check(Math.abs(gap(title, help) - 8) < 0.5, 'Keep 8px between the heading and supporting text.');
+                    check((button?.textContent || '') === action, 'Only offer the action that applies to this tab.');
+                    if (button) check(Math.abs(gap(help || title, button) - 12) < 0.5,
+                        'Use the same 12px gap above the action with or without supporting text.');
+                }
                 controls.update({ ...state, busy: false, empty: { heading: strings.failed, description: strings.failedHelp,
                     retry: true, action: strings.retry } });
                 check(hasGrid() && !panel.querySelector('.mtflpp-empty svg, .mtflpp-loading-lines, .components-spinner')
