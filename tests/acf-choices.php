@@ -21,6 +21,9 @@ $check = static function (bool $condition, string $message): void {
 $send = static function (string $subject, array $body): WP_REST_Response {
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/' . $subject . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
+    if (str_starts_with($subject, 'posts/')) {
+        $body += ['preview_context' => str_repeat('a', 32)];
+    }
     $request->set_body_params($body);
     return rest_do_request($request);
 };

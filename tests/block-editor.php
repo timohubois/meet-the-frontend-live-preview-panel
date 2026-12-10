@@ -41,6 +41,9 @@ $send = static function (
     ?string $nonce = null
 ): WP_REST_Response {
     $request = new WP_REST_Request($method, $route);
+    if (str_starts_with($route, '/meet-the-frontend-live-preview-panel/v1/posts/')) {
+        $data += ['preview_context' => str_repeat('a', 32)];
+    }
     $request->set_body_params($data);
     $request->set_header('X-WP-Nonce', $nonce ?? wp_create_nonce('wp_rest'));
     if ($base !== null) {

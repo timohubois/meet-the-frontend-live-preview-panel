@@ -41,7 +41,10 @@ try {
     $check(!is_wp_error($postId) && $postId > 0, 'Could not create a fixture post.');
     update_post_meta($postId, 'mtflpp_compatibility_seed', 'Saved metadata');
     $base = $live->fingerprint($postId);
-    $input = ['base' => $base, 'post_title' => "Editor's draft", 'content' => '<p>Unsaved content</p>'];
+    $input = [
+        'base' => $base, 'preview_context' => str_repeat('a', 32),
+        'post_title' => "Editor's draft", 'content' => '<p>Unsaved content</p>',
+    ];
     $route = '/meet-the-frontend-live-preview-panel/v1/posts/' . $postId . '/preview';
     $send = static function (array $data, ?string $nonce = null, array $files = []) use ($route): WP_REST_Response {
         $request = new WP_REST_Request('POST', $route);

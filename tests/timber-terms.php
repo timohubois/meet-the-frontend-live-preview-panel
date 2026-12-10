@@ -46,7 +46,10 @@ register_taxonomy('mtflpp_timber_hidden', 'post', ['public' => true, 'show_in_re
 $bind = static function (int $id, array|stdClass $selection) use ($live, $frontend, $check): void {
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/posts/' . $id . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params(['base' => $live->fingerprint($id), 'terms' => wp_json_encode($selection)]);
+    $request->set_body_params([
+        'preview_context' => str_repeat('a', 32),
+        'base' => $live->fingerprint($id), 'terms' => wp_json_encode($selection),
+    ]);
     $response = rest_do_request($request);
     $check($response->get_status() === 200, 'Could not prepare a Timber term preview.');
     parse_str(wp_parse_url($response->get_data()['url'], PHP_URL_QUERY), $query);

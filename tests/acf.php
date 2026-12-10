@@ -34,7 +34,7 @@ $live = new LivePreview();
 $send = static function (int $postId, array $data): WP_REST_Response {
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/posts/' . $postId . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params($data);
+    $request->set_body_params($data + ['preview_context' => str_repeat('a', 32)]);
     return rest_do_request($request);
 };
 // ACF 6.8.11 normally trusts WP-CLI data; exercise its untrusted form-save rules instead.

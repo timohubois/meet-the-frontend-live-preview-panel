@@ -194,11 +194,20 @@ export function createPreviewFrame(view, scrolling, strings, report, excludedSel
             if (!stillLoaded()) return;
             let doc;
             let destination;
+            let denied = false;
             try {
+                denied = candidate?.contentType === 'text/html'
+                    && candidate.querySelector('[data-mtflpp-preview-error]')?.getAttribute('data-mtflpp-preview-error') === token;
                 const marker = candidate?.querySelector('meta[name="meet-the-frontend-live-preview-panel"]');
                 if (marker?.content === token) doc = candidate;
                 else if (replacing && !marker) destination = redirectedHtmlPath(candidate, url);
             } catch { /* Cross-origin and browser-owned documents are not inspectable. */ }
+            // Reject only our own matched denial. Redirects, unmarked HTML and native viewers still load as usual.
+            if (denied) {
+                if (settled) report(strings.failed, 'error');
+                else finish(new Error(strings.failed));
+                return;
+            }
             // Freeze following documents before preview-only styles; disabled loads need no snapshot.
             // The next following load establishes a fresh baseline without retroactively capturing old output.
             // Native navigation is not a new editor submission and receives no old hints.

@@ -14,6 +14,10 @@ use WP_REST_Server;
 final class LivePreview
 {
     private const POST_STATUS = 'mtflpp-preview';
+    // Retain idle sources beyond the default WordPress nonce lifetime. Prune a bounded batch on preview writes.
+    private const SOURCE_RETENTION = 2 * DAY_IN_SECONDS;
+    private const PRUNE_GRACE = HOUR_IN_SECONDS;
+    private const PRUNE_BATCH = 10;
     public const AUTHOR_META = '_mtflpp_post_author';
     public const DATE_META = '_mtflpp_post_date';
     public const TERMS_META = '_mtflpp_terms';
@@ -69,6 +73,9 @@ final class LivePreview
             'args' => [
                 'id' => ['type' => 'integer', 'minimum' => 1, 'required' => true],
                 'base' => ['type' => 'string', 'pattern' => '^[a-f0-9]{64}$', 'required' => true],
+                'preview_context' => [
+                    'type' => 'string', 'pattern' => '^[a-f0-9]{32}$', 'maxLength' => 32, 'required' => true,
+                ],
                 'post_title' => ['type' => 'string'],
                 'content' => ['type' => 'string'],
                 'excerpt' => ['type' => 'string'],
@@ -482,7 +489,12 @@ final class LivePreview
         if (is_wp_error($fields)) {
             return $fields;
         }
-        $revisionId = $this->savePreview($post, $input, $fields);
+        $name = $this->revisionNamePrefix($postId) . $input['preview_context'];
+        $expiresBefore = time() - self::SOURCE_RETENTION;
+        $cutoff = gmdate('Y-m-d H:i:s', $expiresBefore);
+        // Give in-flight requests time to finish before another document can prune their source.
+        $this->deleteSources($postId, gmdate('Y-m-d H:i:s', $expiresBefore - self::PRUNE_GRACE));
+        $revisionId = $this->savePreview($post, $input, $fields, $name, $cutoff);
         if (is_wp_error($revisionId)) {
             return $revisionId;
         }
@@ -644,8 +656,13 @@ final class LivePreview
     }
 
     /** Keep native form state, temporary save hooks and their cleanup in one scope. */
-    private function savePreview(WP_Post $post, array $input, array $fields): int|WP_Error
-    {
+    private function savePreview(
+        WP_Post $post,
+        array $input,
+        array $fields,
+        string $name,
+        string $cutoff
+    ): int|WP_Error {
         $postId = $post->ID;
         // REST values are unslashed. Native save APIs sanitize HTML and need slashed form data.
         $payload = [
@@ -678,27 +695,27 @@ final class LivePreview
                 }
                 $payload = wp_slash($payload);
                 $seeded = false;
-                $seed = function (int $revisionId) use ($postId, $fields, $input, &$seeded): void {
+                $seed = function (int $revisionId) use ($postId, $fields, $input, $name, &$seeded): void {
                     // Native save callbacks can update the same revision again. Seed only once.
-                    if ($seeded || !$this->ownsRevision($postId, $revisionId)) {
+                    if ($seeded || !$this->ownsRevision($postId, $revisionId, $name)) {
                         return;
                     }
                     $seeded = true;
                     $this->seedPreviewMeta($postId, $revisionId, $fields);
-                    if (!$this->ownsRevision($postId, $revisionId)) {
+                    if (!$this->ownsRevision($postId, $revisionId, $name)) {
                         return;
                     }
                     $this->acf->beginRevisionWrite($revisionId);
                     $this->rowEvidence->observeSave($revisionId, $input);
                     $this->yoast->savePrimaryTerms($revisionId, $postId);
-                    if ($this->ownsRevision($postId, $revisionId)) {
+                    if ($this->ownsRevision($postId, $revisionId, $name)) {
                         $this->writePreviewFields($revisionId, $fields);
                     }
                 };
                 add_action('save_post_revision', $seed, 0);
                 $_POST = $payload;
                 try {
-                    $revisionId = $this->writeRevision($postId, $payload);
+                    $revisionId = $this->writeRevision($postId, $payload, $name, $cutoff);
                 } finally {
                     remove_action('save_post_revision', $seed, 0);
                     $_POST = $originalPost;
@@ -706,7 +723,7 @@ final class LivePreview
                 if (is_wp_error($revisionId)) {
                     return new WP_Error('mtflpp_preview_failed', $revisionId->get_error_message(), ['status' => 400]);
                 }
-                if (!$revisionId || !$this->ownsRevision($postId, $revisionId)) {
+                if (!$revisionId || !$this->ownsRevision($postId, $revisionId, $name)) {
                     return $this->revisionUnavailable();
                 }
                 $error = $this->acf->verifySave($revisionId);
@@ -719,7 +736,7 @@ final class LivePreview
             if ($error) {
                 return $error;
             }
-            return $this->ownsRevision($postId, $revisionId) ? $revisionId : $this->revisionUnavailable();
+            return $this->ownsRevision($postId, $revisionId, $name) ? $revisionId : $this->revisionUnavailable();
         } finally {
             $_POST = $originalPost;
             $this->yoast->resetSave();
@@ -753,31 +770,42 @@ final class LivePreview
         delete_metadata('post', $revisionId, '_thumbnail_id');
     }
 
-    private function revisionName(int $postId): string
+    private function revisionNamePrefix(int $postId): string
     {
-        return $postId . '-mtflpp-preview-' . get_current_user_id();
+        return $postId . '-mtflpp-preview-' . get_current_user_id() . '-';
     }
 
-    /** Reuse one internal revision per post/user without reading or overwriting recovery autosaves. */
-    private function writeRevision(int $postId, array $payload): int|WP_Error
+    /** A redirected or closed editor's write can outlive its browser lock. Never share its mutable source. */
+    private function writeRevision(int $postId, array $payload, string $name, string $cutoff): int|WP_Error
     {
         $revisions = get_posts([
             'post_type' => 'revision',
             'post_status' => self::POST_STATUS,
             'post_parent' => $postId,
             'author' => get_current_user_id(),
-            'name' => $this->revisionName($postId),
+            'name' => $name,
             'posts_per_page' => 1,
             'fields' => 'ids',
         ]);
+        $revision = $revisions ? get_post($revisions[0]) : null;
+        if ($revision && !$this->ownsRevision($postId, $revision->ID, $name)) {
+            return 0;
+        }
+        if ($revision && $revision->post_modified_gmt < $cutoff) {
+            // Replace, rather than revive, the idle source. Free its slug even if batch pruning didn't reach it.
+            if (!wp_delete_post_revision($revision->ID) && get_post($revision->ID)) {
+                return 0;
+            }
+            $revision = null;
+        }
 
         // The payload is already slashed; wp_insert_post applies the native post sanitization filters.
         return wp_insert_post([
-            'ID' => $revisions[0] ?? 0,
+            'ID' => $revision?->ID ?? 0,
             'post_type' => 'revision',
             'post_status' => self::POST_STATUS,
             'post_parent' => $postId,
-            'post_name' => $this->revisionName($postId),
+            'post_name' => $name,
             'post_author' => get_current_user_id(),
             'post_title' => $payload['post_title'],
             'post_content' => $payload['content'],
@@ -791,18 +819,27 @@ final class LivePreview
         if (!get_post_status_object(self::POST_STATUS) || wp_is_post_revision($postId)) {
             return;
         }
-        $revisions = get_posts([
+        $this->deleteSources($postId);
+    }
+
+    private function deleteSources(int $postId, ?string $before = null): void
+    {
+        $query = [
             'post_type' => 'revision',
             'post_status' => self::POST_STATUS,
             'post_parent' => $postId,
-            'posts_per_page' => -1,
+            'posts_per_page' => $before === null ? -1 : self::PRUNE_BATCH,
             'fields' => 'ids',
-        ]);
-        foreach ($revisions as $revisionId) {
+        ];
+        if ($before !== null) {
+            $query['date_query'] = [['column' => 'post_modified_gmt', 'before' => $before]];
+            $query['order'] = 'ASC';
+        }
+        foreach (get_posts($query) as $revisionId) {
             $revision = get_post($revisionId);
             if (
-                $revision && $revision->post_type === 'revision' && $revision->post_status === self::POST_STATUS
-                && (int) $revision->post_parent === $postId
+                $this->isPreviewRevision($revision, $postId)
+                && ($before === null || $revision->post_modified_gmt < $before)
             ) {
                 wp_delete_post_revision($revisionId);
             }
@@ -837,13 +874,24 @@ final class LivePreview
         }
     }
 
-    private function ownsRevision(int $postId, int $revisionId): bool
+    private function isPreviewRevision(?WP_Post $revision, int $postId): bool
+    {
+        return $revision && $revision->post_type === 'revision'
+            && $revision->post_status === self::POST_STATUS && (int) $revision->post_parent === $postId;
+    }
+
+    private function ownsRevision(int $postId, int $revisionId, ?string $name = null): bool
     {
         $revision = get_post($revisionId);
-        return $revision && $revision->post_type === 'revision'
-            && $revision->post_status === self::POST_STATUS && (int) $revision->post_parent === $postId
-            && (int) $revision->post_author === get_current_user_id()
-            && $revision->post_name === $this->revisionName($postId);
+        if (!$this->isPreviewRevision($revision, $postId) || (int) $revision->post_author !== get_current_user_id()) {
+            return false;
+        }
+        if ($name !== null) {
+            return $revision->post_name === $name;
+        }
+        $prefix = $this->revisionNamePrefix($postId);
+        return str_starts_with($revision->post_name, $prefix)
+            && preg_match('/^[a-f0-9]{32}$/D', substr($revision->post_name, strlen($prefix)));
     }
 
     /** Keep mutable live-source ownership and state-token validation together. */

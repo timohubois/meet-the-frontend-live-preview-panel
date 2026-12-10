@@ -82,7 +82,7 @@ try {
         if ($requestMarkers) {
             $input['mtflpp_row_markers'] = '1';
         }
-        $request->set_body_params($input);
+        $request->set_body_params($input + ['preview_context' => str_repeat('a', 32)]);
         return rest_do_request($request);
     };
 

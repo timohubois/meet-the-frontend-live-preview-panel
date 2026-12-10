@@ -36,6 +36,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         ]));
         inputs.run(() => acf?.appendFormFields(data, values));
         if (inputs.error) throw inputs.error;
+        if (config.previewContext) data.set('preview_context', config.previewContext);
         if (!followChanges) {
             data.set('base', config.base);
             return { data };
@@ -56,7 +57,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         if (rowFields.size) data.set('mtflpp_row_text_fields', JSON.stringify([...rowFields]));
         // Preserve the actual submitted controls (including hidden and repeated values), not optional evidence.
         const rowSubmission = Object.values(comparisonValues).some((hint) => hint?.type === 'row-order')
-            ? [...data].filter(([name]) => !['base', '_acf_nonce', 'mtflpp_row_text_fields'].includes(name))
+            ? [...data].filter(([name]) => !['base', 'preview_context', '_acf_nonce', 'mtflpp_row_text_fields'].includes(name))
             : undefined;
         if (config.previewRowEvidence) requestRowMarkers(data);
         return { data, comparisonValues, rowFields, rowSubmission };

@@ -69,7 +69,7 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
         addEventListener() {},
         removeEventListener() {},
     };
-    const config = { base: 'baseline', acfEnabled, previewRowEvidence,
+    const config = { base: 'baseline', previewContext: 'a'.repeat(32), acfEnabled, previewRowEvidence,
         strings: { integrationFailed: 'Integration failed', acfUnavailable: 'ACF unavailable', updating: 'Updating preview…' } };
     const context = {
         URLSearchParams, document: { getElementById: (id) => id === 'post' ? form : null },
@@ -133,7 +133,8 @@ test('Classic captures the native form once, preserving ACF entries and excludin
     assert.equal(h.requests[0].get('content'), '<p>Captured content</p>');
     assert.equal(h.requests[0].get(note), '');
     assert.deepEqual(h.requests[0].getAll(repeat), ['first', 'second']);
-    assert.deepEqual([...h.requests[0].keys()], ['content', note, repeat, repeat, 'base']);
+    assert.deepEqual([...h.requests[0].keys()], ['content', note, repeat, repeat, 'preview_context', 'base']);
+    assert.equal(h.requests[0].get('preview_context'), 'a'.repeat(32));
     assert.equal(result.comparisonValues.content.type, 'html');
     assert.equal(result.comparisonValues[note].value, '');
     assert.equal(result.comparisonValues[note].acfPlainText, true);
@@ -152,7 +153,9 @@ test('Classic submits native form line endings for core fields and ACF values', 
     });
     try {
         const { comparisonValues, stillMatches } = await h.native.preparePreview(true);
-        assert.deepEqual([...h.requests[0]], [['content', normalized], [field, normalized], ['base', 'baseline']]);
+        assert.deepEqual([...h.requests[0]], [
+            ['content', normalized], [field, normalized], ['preview_context', 'a'.repeat(32)], ['base', 'baseline'],
+        ]);
         assert.equal(comparisonValues.content.value, normalized);
         assert.equal(comparisonValues[field].value, normalized);
         assert.equal(stillMatches(), true);

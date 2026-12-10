@@ -68,7 +68,9 @@ try {
 
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/posts/' . $postId . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params(['base' => $live->fingerprint($postId), 'content' => 'Unsaved content']);
+    $request->set_body_params([
+        'preview_context' => str_repeat('a', 32), 'base' => $live->fingerprint($postId), 'content' => 'Unsaved content',
+    ]);
     $response = rest_do_request($request);
     $check($response->get_status() === 200, 'Could not prepare the live preview.');
 

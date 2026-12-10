@@ -106,7 +106,8 @@ try {
         $request = new WP_REST_Request('POST', $route);
         $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
         $request->set_body_params([
-            'base' => $live->fingerprint($postId), 'post_title' => 'Preview title',
+            'preview_context' => str_repeat('a', 32), 'base' => $live->fingerprint($postId),
+            'post_title' => 'Preview title',
             'excerpt' => $text, 'content' => $content,
         ]);
         $response = rest_do_request($request);

@@ -38,7 +38,7 @@ $frontend = new FrontendPreview(dirname(__DIR__) . '/meet-the-frontend-live-prev
 $send = static function (string $route, array $data, string $method = 'POST'): WP_REST_Response {
     $request = new WP_REST_Request($method, $route);
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params($data);
+    $request->set_body_params($data + ['preview_context' => str_repeat('a', 32)]);
     return rest_ensure_response(rest_do_request($request));
 };
 $query = static function (WP_REST_Response $response) use ($check): array {

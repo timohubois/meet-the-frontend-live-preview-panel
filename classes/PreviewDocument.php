@@ -22,7 +22,17 @@ final class PreviewDocument
         nocache_headers();
     }
 
-    public function enhance(bool $isolated, bool $sourceRequested): void
+    public static function denyAccess(string $token, bool $isolated, string $message): void
+    {
+        self::protect($isolated);
+        wp_die(sprintf(
+            '<p data-mtflpp-preview-error="%s">%s</p>',
+            esc_attr($token),
+            esc_html($message)
+        ), '', ['response' => 403]);
+    }
+
+    private static function protect(bool $isolated): void
     {
         // Preview credentials live in the URL and must not be forwarded by the document.
         header('Referrer-Policy: no-referrer');
@@ -42,6 +52,11 @@ final class PreviewDocument
                 }
             }
         }
+    }
+
+    public function enhance(bool $isolated, bool $sourceRequested): void
+    {
+        self::protect($isolated);
         // Capture only opted-in iframe requests, never ordinary frontend or new-tab previews.
         if ($sourceRequested) {
             add_filter('wp_template_enhancement_output_buffer', [$this, 'captureSource'], PHP_INT_MAX);

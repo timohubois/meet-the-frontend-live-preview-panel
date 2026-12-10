@@ -47,7 +47,7 @@ try {
         $request = new WP_REST_Request('POST', $route);
         $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
         // WordPress supplies the unslashed, PHP-parsed POST values to REST as body parameters.
-        $request->set_body_params(['base' => $base, ...$input]);
+        $request->set_body_params(['base' => $base, 'preview_context' => str_repeat('a', 32), ...$input]);
         return rest_ensure_response(rest_do_request($request));
     };
     $rich = "<h2>Heading</h2>\nUse the editor's options... <code>1x2...</code>";
@@ -188,7 +188,7 @@ try {
     try {
         $request = new WP_REST_Request('POST', $route);
         $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-        $request->set_body_params(['base' => $live->fingerprint($postId)]);
+        $request->set_body_params(['base' => $live->fingerprint($postId), 'preview_context' => str_repeat('a', 32)]);
         $check(
             rest_do_request($request)->get_status() === 409,
             'Missing metadata must not compare equal to author zero.'

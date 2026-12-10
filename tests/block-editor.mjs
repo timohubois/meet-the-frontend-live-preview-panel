@@ -39,7 +39,7 @@ function fixture({ ready = true, loaded = true, available = true, route = '/wp/v
     };
     const config = {
         postId: 123, postType: 'post', postRoute: route, restRoot: 'http://site.test/wp-json/',
-        postFormUrl: 'http://site.test/wp-admin/post.php',
+        postFormUrl: 'http://site.test/wp-admin/post.php', previewContext: 'b'.repeat(32),
         endpoint: 'http://site.test/wp-json/meet-the-frontend-live-preview-panel/v1/posts/123/preview',
         base: 'a'.repeat(64), available, acfEnabled, taxonomies, yoastPrimaryTaxonomies, adminCookiePath: '/wp-admin/', strings: { loading: 'Loading preview…', nativeSaveFailed: 'Save not confirmed', savedPostConflict: 'The saved post changed', postOnly: 'Return to post', updating: 'Updating preview…', integrationFailed: 'Integration failed', acfUnavailable: 'ACF unavailable' },
     };
@@ -163,6 +163,7 @@ test('block comparison values are frozen at capture and never sent to the endpoi
     assert.equal(Object.hasOwn(result.comparisonValues, '_acf_nonce'), false);
     assert.equal(h.calls.requests[0].body.has('comparisonValues'), false);
     assert.equal(h.calls.requests[0].body.get('content'), expected);
+    assert.equal(h.calls.requests[0].body.get('preview_context'), h.config.previewContext);
     const disabled = await h.native.preparePreview(false);
     assert.equal(disabled.comparisonValues, undefined);
     assert.equal(h.calls.requests[1].body.get('content'), h.state.content);
@@ -177,6 +178,7 @@ test('empty ACF capture keeps the Block Editor on JSON transport', async () => {
     const { data, body } = h.calls.requests.at(-1);
     assert.equal(body, undefined);
     assert.equal(data.content, h.state.content);
+    assert.equal(data.preview_context, h.config.previewContext);
     h.native.destroy();
 });
 
@@ -266,7 +268,8 @@ test('wait for the intended post and capture only supported unsaved editor value
     assert.equal(h.native.ready, true);
     await h.native.preparePreview();
     assert.deepEqual(JSON.parse(JSON.stringify(h.calls.requests[0].data)), {
-        author: 7, post_title: h.state.title, content: h.state.content, excerpt: h.state.excerpt, featured_media: 0, base: h.config.base,
+        author: 7, post_title: h.state.title, content: h.state.content, excerpt: h.state.excerpt, featured_media: 0,
+        base: h.config.base, preview_context: h.config.previewContext,
     });
     const changes = h.calls.changes;
     await h.emit();
