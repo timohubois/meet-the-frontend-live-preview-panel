@@ -362,7 +362,7 @@ for (const failedEdit of [false, true]) {
 test('the first preview waits for its fields without making a partial write', async (t) => {
     const h = fixture(t)({ inputsReady: false });
     h.session.start();
-    assert.equal(h.reports.at(-1).state, 'loading');
+    assert.equal(h.reports.at(-1).state, 'input-wait');
     assert.equal(h.reports.at(-1).hasPreview, false);
     assert.equal(h.writes, 0);
     h.inputsArrived(); await h.started; await h.session.pending;
@@ -373,12 +373,12 @@ test('the first preview waits for its fields without making a partial write', as
 });
 
 for (const stalled of [false, true]) {
-    test(`field reload ${stalled ? 'shows recovery if it stalls' : 'uses only progress until it finishes'}`, async (t) => {
+    test(`field reload ${stalled ? 'shows recovery if it stalls' : 'waits without starting a refresh'}`, async (t) => {
         const h = fixture(t)({ hasPreview: true });
         h.session.start(); await h.started; await h.session.pending;
         h.pauseForInputs();
         assert.equal(h.reports.at(-1).text, panelStrings.updating);
-        assert.equal(h.reports.at(-1).state, 'loading');
+        assert.equal(h.reports.at(-1).state, 'input-wait');
         assert.equal(h.reports.at(-1).canRefresh, false);
         assert.equal(h.reports.at(-1).hasPreview, true);
         h.advance(15000);
@@ -408,7 +408,7 @@ test('closing the panel cancels a pending field wait', async (t) => {
     assert.equal(h.reports.length, reports);
     assert.equal(h.writes, 0);
     h.callbacks.onOpen();
-    assert.equal(h.reports.at(-1).state, 'loading');
+    assert.equal(h.reports.at(-1).state, 'input-wait');
 });
 
 test('Try again and the toolbar both retry a temporary preview failure', async (t) => {

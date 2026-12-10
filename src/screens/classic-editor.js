@@ -4,7 +4,7 @@ import { addRowMarkers, requestRowMarkers, resolveRowRegions } from '../preview/
 import { createLivePreview } from '../preview/live-preview.js';
 
 // Classic fields and native form controls stay outside the shared preview lifecycle.
-export function initLivePreview(config, nativeEditor, inlineLauncher) {
+export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupError) {
     const form = document.getElementById('post');
     if (!config || !form) return;
     let capturing = false;
@@ -80,11 +80,32 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         if (config.previewRowEvidence) addRowMarkers(displayValues, result.rowMarkers);
         return { url: result.url, comparisonValues: displayValues, rowSubmission, stillMatches };
     };
-    const preview = createLivePreview(config, nativeEditor, {
-        inlineLauncher,
-        resolveRenderedRegions: config.previewRowEvidence ? resolveRowRegions : undefined,
-    });
-    function handleChange(notify) {
+    let preview, mountFrame, nativePreviewError;
+    function stopWaitingToMount() {
+        if (mountFrame !== undefined) window.cancelAnimationFrame(mountFrame);
+        mountFrame = undefined;
+        inlineLauncher?.removeEventListener('click', openWhileWaiting);
+    }
+    function mountPreview() {
+        stopWaitingToMount();
+        preview = createLivePreview(config, nativeEditor, {
+            inlineLauncher,
+            resolveRenderedRegions: config.previewRowEvidence ? resolveRowRegions : undefined,
+        });
+        const error = inputs.error || nativePreviewError;
+        if (error) preview.resume(error);
+        else preview.start();
+    }
+    function openWhileWaiting() {
+        // Explicit opening can show the existing input-wait state before automatic startup.
+        try {
+            mountPreview();
+            preview.openFromLauncher();
+        } catch (error) {
+            onStartupError(error);
+        }
+    }
+    function handleChange(action) {
         if (capturing || destroyed) return;
         const waiting = inputs.run(() => acf && !acf.ready);
         const ready = !waiting && !inputs.error;
@@ -92,23 +113,36 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         nativeEditor.ready = ready;
         nativeEditor.notReady = waiting ? config.strings.updating : '';
         nativeEditor.notReadyState = 'input-wait';
+        if (!preview) {
+            if (becameReady) {
+                // Yield one paint to the initialized editor before mounting the panel.
+                mountFrame = window.requestAnimationFrame(() => {
+                    mountFrame = window.requestAnimationFrame(() => {
+                        try { mountPreview(); }
+                        catch (error) { onStartupError(error); }
+                    });
+                });
+            }
+            return;
+        }
         if (inputs.error) preview.resume(inputs.error);
         else if (waiting) preview.pause(nativeEditor.notReady, nativeEditor.notReadyState);
         else if (becameReady) preview.resume();
-        else notify();
+        else preview[action]();
     }
     const changed = (event) => handleChange(event?.type === 'change' && event.isTrusted && event.bubbles
         && ['text', 'search', 'email', 'url', 'tel', 'textarea'].includes(event.target?.type ?? '')
-        ? preview.recheck : preview.changed);
-    const acfFieldChanged = () => handleChange(preview.relatedChange);
+        ? 'recheck' : 'changed');
+    const acfFieldChanged = () => handleChange('relatedChange');
     nativeEditor.onAutosave = changed;
     nativeEditor.beforePreview = () => {
-        preview.pause(config.strings.nativePreview);
-        return preview.pending;
+        preview?.pause(config.strings.nativePreview);
+        return preview?.pending;
     };
     nativeEditor.onPreview = (error, saved) => {
         const acfError = inputs.run(() => acf?.nativePreviewError(error, saved));
-        preview.resume(inputs.error || error || acfError);
+        nativePreviewError = inputs.error || error || acfError;
+        preview?.resume(nativePreviewError);
     };
     function watchEditor(editor) {
         if (destroyed || !editor || editors.has(editor)) return;
@@ -136,6 +170,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
     nativeEditor.destroy = () => {
         if (destroyed) return;
         destroyed = true;
+        stopWaitingToMount();
         try { acf?.destroy(); } catch { /* Continue releasing native editor listeners. */ }
         form.removeEventListener('input', onFieldChange);
         form.removeEventListener('change', onFieldChange, true);
@@ -152,7 +187,10 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
     window.addEventListener('pagehide', onPageHide);
     nativeEditor.isValidating = () => inputs.run(() => acf?.isValidating()) ?? false;
     function onFieldChange(event) {
-        if (event.target.name === 'post_title') preview.setTitle(event.target.value);
+        if (event.target.name === 'post_title') {
+            nativeEditor.title = event.target.value;
+            preview?.setTitle(nativeEditor.title);
+        }
         if (['post_title', 'content', 'excerpt'].includes(event.target.name)) changed(event);
     }
     nativeEditor.onFieldChange = onFieldChange;
@@ -171,8 +209,8 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
         }
         if (nativeEditor.saving) return;
         nativeEditor.saving = true;
-        preview.pause();
-        const pending = preview.pending || (nativeEditor.previewing ? nativeEditor.idle : null);
+        preview?.pause();
+        const pending = preview?.pending || (nativeEditor.previewing ? nativeEditor.idle : null);
         if (!pending) return;
         nativeEditor.deferredSaves?.add(event);
         event.preventDefault();
@@ -197,5 +235,9 @@ export function initLivePreview(config, nativeEditor, inlineLauncher) {
     form.addEventListener('click', onSaveClick, true);
     form.addEventListener('submit', onSaveSubmit, true);
     changed();
-    if (!inputs.error) preview.start();
+    if (nativeEditor.ready || inputs.error) mountPreview();
+    else if (inlineLauncher) {
+        inlineLauncher.disabled = false;
+        inlineLauncher.addEventListener('click', openWhileWaiting);
+    }
 }

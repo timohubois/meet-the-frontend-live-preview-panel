@@ -182,7 +182,7 @@ export function createLivePreview(config, nativeEditor, { inlineLauncher, native
             return;
         }
         if (inputWaitTimer !== undefined) return;
-        report(text, 'loading', { canRetry: false });
+        report(text, state, { canRetry: false });
         // Don’t capture incomplete fields. If they never arrive, replace progress with a way forward.
         // Keep the timer marker until readiness changes so further field events don’t restart the wait.
         inputWaitTimer = setTimeout(() => report(strings.stopped, 'error', { canRetry: false, reason: 'reload' }), inputWaitLimit);

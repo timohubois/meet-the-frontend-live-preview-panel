@@ -179,6 +179,22 @@
     padding: 24px;
     overflow: auto;
 }
+@media (forced-colors: none) {
+    .mtflpp-empty:has(> .mtflpp-placeholder[data-loading-copy]) {
+        isolation: isolate;
+    }
+    .mtflpp-empty:has(> .mtflpp-placeholder[data-loading-copy])::before {
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        background-image: radial-gradient(circle, var(--mtflpp-text) 0.9px, transparent 1.15px);
+        background-size: 16px 16px;
+        mask-image: radial-gradient(ellipse at center, transparent 13%, #000 29% 48%, transparent 79%);
+        opacity: 0.2;
+        pointer-events: none;
+        content: "";
+    }
+}
 .mtflpp-empty .mtflpp-placeholder {
     flex-shrink: 0;
     inline-size: 100%;
@@ -239,6 +255,52 @@
 }
 .mtflpp-placeholder .components-placeholder__fieldset:empty {
     display: none;
+}
+.mtflpp-empty .mtflpp-placeholder[data-loading-copy] .components-placeholder__fieldset {
+    margin-block-start: 0;
+}
+.mtflpp-loading-lines {
+    display: grid;
+    max-inline-size: 420px;
+    color: var(--mtflpp-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+}
+.mtflpp-loading-lines > span {
+    grid-area: 1 / 1;
+}
+.mtflpp-loading-lines > :not(:first-child) {
+    opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .mtflpp-loading-lines {
+        --mtflpp-line-slot: 2800ms;
+        --mtflpp-line-cycle: calc(6 * var(--mtflpp-line-slot));
+        --mtflpp-line-fade-out: 150ms;
+        --mtflpp-line-ease-out: cubic-bezier(0.333, 1, 0.667, 1);
+    }
+    .mtflpp-loading-lines > span {
+        animation: mtflpp-line-cycle var(--mtflpp-line-cycle) var(--mtflpp-line-ease-out)
+            calc(var(--mtflpp-line-index) * var(--mtflpp-line-slot) + var(--mtflpp-line-fade-out)) infinite;
+    }
+    /* Show the first line at once. After its initial fade-out, join the repeating cycle. */
+    .mtflpp-loading-lines > :first-child {
+        animation:
+            mtflpp-line-intro var(--mtflpp-line-fade-out) var(--mtflpp-line-ease-out) var(--mtflpp-line-slot) forwards,
+            mtflpp-line-cycle var(--mtflpp-line-cycle) var(--mtflpp-line-ease-out)
+            calc(var(--mtflpp-line-cycle) + var(--mtflpp-line-fade-out)) infinite;
+    }
+}
+@keyframes mtflpp-line-intro {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+/* In a 16.8s cycle, fade in for 200ms, hold until 2650ms and fade out by 2800ms. */
+@keyframes mtflpp-line-cycle {
+    0%, 16.666667%, 100% { opacity: 0; }
+    1.190476%, 15.77381% { opacity: 1; }
 }
 .mtflpp-empty .mtflpp-placeholder .components-button {
     inline-size: auto;
