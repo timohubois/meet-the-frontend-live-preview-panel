@@ -112,6 +112,18 @@ async function browserTests() {
             if (checks > 4 * size) throw new Error(`Scoring made ${checks} evidence comparisons for ${size} siblings.`);
         } finally { Array.prototype.includes = includes; }
     });
+    await check('excluded widgets do not enumerate descendants during DOM capture', async (frame, doc) => {
+        const previous = await doc('<nav><div>Old navigation</div></nav><p>Old copy</p>');
+        const next = await doc('<nav><div>New navigation</div></nav><p>New copy</p>');
+        let visits = 0;
+        const widgetContent = next.querySelector('nav > div');
+        const closest = widgetContent.closest;
+        widgetContent.closest = function (...args) { visits++; return closest.apply(this, args); };
+        frame.capture(previous);
+        frame.capture(next);
+        equal(visits, 0, 'Skip the entire excluded subtree, not just its root.');
+        equal(frame.comparison.findChange(previous, next), next.querySelector('p'), 'Capture following siblings normally.');
+    });
     for (const replaceRoot of [false, true]) await check(`a capture survives frontend ${replaceRoot ? 'root replacement' : 'widget removal'} between slices`, async (scrolling, doc) => {
         const body = (text) => `<p>Unchanged sibling</p><p id="edited">${text}</p>`;
         const previous = await doc(body('Old text'));
@@ -2657,6 +2669,6 @@ async function browserTests() {
 testInChromium('preview scrolling matches changed sections conservatively', async (t) => {
     const bundle = await browserBundle(t, new URL('./browser/preview-scroll.js', import.meta.url), 'previewScroll');
     await runChromiumTests(t, {
-        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 651, virtualTimeBudget: 60000,
+        head: `<script src="${bundle}"></script>`, script: `(${browserTests.toString()})()`, count: 652, virtualTimeBudget: 60000,
     });
 });

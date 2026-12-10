@@ -69,11 +69,13 @@ export function subtreeSnapshot(root, excluded, targets) {
 }
 
 export function* subtreeSnapshotSteps(root, excluded, targets) {
-    const doc = root.ownerDocument, entries = new Map();
-    // A live cursor can lose the remaining siblings if a widget removes its current node between slices.
-    for (const node of [root, ...root.querySelectorAll('*')]) {
+    const doc = root.ownerDocument;
+    function* visit(node, parent, parentNode) {
         yield;
-        if (!root.contains(node) || (excluded && node.closest(excluded))) continue;
+        if (!root.contains(node) || (parentNode && node.parentElement !== parentNode)
+            || (excluded && node.closest(excluded))) return;
+        // Freeze this sibling list and its direct text before yielding. A widget can remove
+        // its own node mid-capture without hiding the siblings that follow it.
         const parts = [...node.childNodes].map((child) => child.nodeType === 3 ? child.textContent : child);
         const ownText = parts.filter((part) => typeof part === 'string');
         const text = normalizedText(ownText.join(' '));
@@ -89,18 +91,22 @@ export function* subtreeSnapshotSteps(root, excluded, targets) {
         entry.text = text;
         entry.rawText = ownText.join('');
         entry.media = [...media, background];
-        entry.parts = parts;
-        entry.parent = entries.get(node.parentElement);
-        entries.set(node, entry);
-        entry.parent?.children.push(entry);
+        entry.parent = parent;
+        for (const part of parts) {
+            if (typeof part === 'string') entry.parts.push(part);
+            else if (part.nodeType === 1) {
+                // Excluded subtrees never enter the snapshot, including their descendants.
+                const child = yield* visit(part, entry, node);
+                if (child) {
+                    entry.children.push(child);
+                    entry.parts.push(child);
+                }
+            }
+        }
+        return entry;
     }
-    // Resolve the captured child order without rereading a possibly changed DOM.
-    for (const entry of entries.values()) {
-        yield;
-        entry.parts = entry.parts.map((part) => typeof part === 'string' ? part : entries.get(part))
-            .filter((part) => typeof part === 'string' || part?.parent === entry);
-    }
-    return root.isConnected && root.ownerDocument === doc ? entries.get(root) : null;
+    const entry = yield* visit(root);
+    return root.isConnected && root.ownerDocument === doc ? entry : null;
 }
 
 function presentationAttributes(node) {
