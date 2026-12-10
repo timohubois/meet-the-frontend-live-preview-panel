@@ -16,7 +16,7 @@ function fixture(t) {
     return ({
         site = endpoint, userId = 1, broadcast = true, pending = false, error, hasPreview = false, followChanges = true,
         excludedSelectors = [], prepare, frameError, holdFrame = false, secureContext = true, inputsReady = true,
-        idle = Promise.resolve(),
+        idle = Promise.resolve(), eligibility, clean, storage = new Map(),
     } = {}) => {
         const write = Promise.withResolvers(), started = Promise.withResolvers();
         const reports = [], timers = new Map();
@@ -42,7 +42,7 @@ function fixture(t) {
             cancel() { this.cancels++; delivery?.resolve(); },
             clear() { this.clears++; delivery?.resolve(); },
         };
-        let callbacks, channel, exit, comparisonSelectors, frameReport, writes = 0, now = 0;
+        let callbacks, channel, exit, comparisonSelectors, frameReport, writes = 0, reloads = 0, now = 0;
         const view = { visible: true, followChanges, setTitle() {}, returnToEditor() {},
             setVisible(value) { this.visible = value; },
             report(text, state, details) { reports.push({ text, state, ...details }); },
@@ -50,10 +50,22 @@ function fixture(t) {
         const config = {
             endpoint: site, postId: 12, userId, available: true, base: 'original', strings: panelStrings,
             comparisonExcludedSelectors: excludedSelectors,
+            ...(eligibility && { takeoverCheck: `${site}/eligibility`, nonce: 'rest-nonce' }),
         };
         const session = vm.runInNewContext(`"use strict";\n${source}\ncreateLivePreview`, {
-            AbortController, navigator: { locks }, performance: { now: () => now },
+            AbortController, URL, navigator: { locks }, performance: { now: () => now },
             window: { isSecureContext: secureContext, addEventListener: (name, callback) => { exit = callback; },
+                location: { href: 'https://site.test/editor', reload: () => { reloads++; } },
+                sessionStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value),
+                    removeItem: (key) => storage.delete(key) },
+                async fetch(url, options) {
+                    assert.equal(url.pathname, `${site}/eligibility`);
+                    assert.equal(url.searchParams.get('base'), config.base);
+                    assert.equal(options.headers['X-WP-Nonce'], config.nonce);
+                    assert.equal(options.cache, 'no-store');
+                    const data = await eligibility();
+                    return { ok: data.eligible === true, json: () => data };
+                },
                 BroadcastChannel: broadcast ? class extends BroadcastChannel {
                     constructor(name) { super(name); channel = this; }
                 } : undefined,
@@ -71,6 +83,7 @@ function fixture(t) {
             get idle() { return idle; },
             saving: false,
             get ready() { return inputsReady; }, notReady: panelStrings.updating, notReadyState: 'input-wait',
+            ...(clean && { canReloadForTakeover: clean }),
             preparePreview() {
                 writes++; started.resolve();
                 if (prepare) return prepare();
@@ -105,7 +118,7 @@ function fixture(t) {
                     autosave.resolve();
                 };
             },
-            release: () => write.resolve({ url: '/preview' }), get writes() { return writes; },
+            release: () => write.resolve({ url: '/preview' }), get writes() { return writes; }, get reloads() { return reloads; },
         };
     };
 }
@@ -535,6 +548,109 @@ for (const takeover of [false, true]) {
         owner.release(); await other.started;
         assert.equal(other.writes, 1);
         assert.equal(owner.writes, 1, 'The previous owner must not resume after handover.');
+    });
+}
+
+const staleSource = { code: 'mtflpp_preview_conflict', data: { stale: true } };
+
+for (const failure of ['stale before click', 'stale after offer', 'WordPress lock']) {
+    test(`${failure} does not pause the active preview`, { timeout: 5000 }, async (t) => {
+        const open = fixture(t), owner = open();
+        const locked = failure === 'WordPress lock';
+        const late = failure === 'stale after offer';
+        const check = Promise.withResolvers();
+        let probes = 0;
+        let clean = false;
+        const waiting = open({ clean: () => clean, eligibility: () => ++probes === 1 ? check.promise : staleSource });
+        owner.session.start(); await owner.started;
+        waiting.session.start(); await settle();
+        assert.equal(waiting.reports.at(-1).reason, 'checking-takeover');
+        assert.equal(waiting.reports.at(-1).canTakeOver, false);
+        check.resolve(locked ? { code: 'mtflpp_post_locked' } : late ? { eligible: true } : staleSource);
+        await settle();
+        if (late) {
+            assert.equal(waiting.reports.at(-1).reason, 'other-tab');
+            assert.equal(waiting.reports.at(-1).canTakeOver, true);
+            waiting.callbacks.onRetry(true);
+            await settle();
+            assert.equal(probes, 2);
+        }
+        assert.equal(waiting.reports.at(-1).reason, locked ? 'post-locked' : 'stale-tab');
+        assert.equal(waiting.reports.at(-1).canRetry, false);
+        if (!locked) {
+            assert.equal(waiting.reports.at(-1).canTakeOver, false);
+            clean = true;
+            waiting.session.changed();
+            assert.equal(waiting.reports.at(-1).canRetry, true);
+            clean = false;
+            waiting.callbacks.onRetry(false, 'reload-takeover');
+            assert.equal(waiting.reloads, 0, 'Check for unsaved edits again before reloading.');
+            assert.equal(waiting.reports.at(-1).canRetry, false);
+        }
+        assert.equal(waiting.writes, 0);
+        assert.equal(owner.reports.some(({ reason }) => reason === 'handed-off'), false);
+        owner.session.changed(); owner.advance(275); await owner.session.pending;
+        assert.equal(owner.writes, 2, 'The previous owner can still update.');
+    });
+}
+
+test('closing a tab’s panel cancels its pending eligibility check without exposing takeover', { timeout: 5000 }, async (t) => {
+    const open = fixture(t), owner = open(), pending = Promise.withResolvers();
+    const waiting = open({ eligibility: () => pending.promise });
+    owner.session.start(); await owner.started;
+    waiting.session.start(); await settle();
+    assert.equal(waiting.reports.at(-1).reason, 'checking-takeover');
+    waiting.callbacks.onClose();
+    pending.resolve({ eligible: true });
+    await settle();
+    assert.equal(waiting.reports.some(({ canTakeOver }) => canTakeOver), false);
+    assert.equal(waiting.writes, 0);
+});
+
+test('an acknowledged save withdraws the other tab’s takeover offer before it is clicked', { timeout: 5000 }, async (t) => {
+    const open = fixture(t), owner = open({ eligibility: () => ({ eligible: true }) });
+    let saved = false;
+    const waiting = open({ eligibility: () => saved ? staleSource : { eligible: true } });
+    owner.session.start(); await owner.started;
+    waiting.session.start(); await settle();
+    assert.equal(waiting.reports.at(-1).canTakeOver, true);
+    const message = once(waiting.channel, 'message');
+    const receipt = owner.beginAutosave();
+    saved = true;
+    receipt('new saved state');
+    owner.session.resume();
+    await message; await settle();
+    assert.equal(waiting.reports.at(-1).reason, 'stale-tab');
+    assert.equal(waiting.reports.at(-1).canTakeOver, false);
+    assert.equal(waiting.writes, 0);
+});
+
+for (const eligibleAfterReload of [true, false]) {
+    test(`a clean tab reloads once and ${eligibleAfterReload ? 'switches after a fresh check' : 'leaves a newly locked preview alone'}`, { timeout: 5000 }, async (t) => {
+        const open = fixture(t), owner = open();
+        const storage = new Map();
+        const waiting = open({ clean: () => true, storage, eligibility: () => staleSource });
+        owner.session.start(); await owner.started;
+        waiting.session.start(); await settle();
+        assert.equal(waiting.reports.at(-1).reason, 'stale-tab');
+        waiting.callbacks.onRetry(false, 'reload-takeover');
+        assert.equal(waiting.reloads, 1);
+        assert.equal(storage.size, 1);
+        waiting.callbacks.onClose();
+        const reloaded = open({ clean: () => true, storage,
+            eligibility: () => eligibleAfterReload ? { eligible: true } : { code: 'mtflpp_post_locked' } });
+        assert.equal(storage.size, 0, 'A reload may only request one automatic handoff.');
+        reloaded.session.start();
+        if (eligibleAfterReload) {
+            await reloaded.started;
+            assert.equal(owner.reports.at(-1).reason, 'handed-off');
+            assert.equal(reloaded.writes, 1);
+        } else {
+            await settle();
+            assert.equal(reloaded.reports.at(-1).reason, 'post-locked');
+            assert.equal(reloaded.writes, 0);
+            assert.equal(owner.reports.some(({ reason }) => reason === 'handed-off'), false);
+        }
     });
 }
 

@@ -92,8 +92,10 @@ final class Panel
     /** Shared editor identity, integrity state and labels; each adapter supplies its own native inputs. */
     public function liveConfig(WP_Post $post, LivePreview $preview): array
     {
+        $route = 'meet-the-frontend-live-preview-panel/v1/posts/' . $post->ID . '/preview';
         return [
-            'endpoint' => rest_url('meet-the-frontend-live-preview-panel/v1/posts/' . $post->ID . '/preview'),
+            'endpoint' => rest_url($route),
+            'takeoverCheck' => rest_url($route . '/eligibility'),
             'postId' => $post->ID,
             'postTitle' => $post->post_title,
             'userId' => get_current_user_id(),
@@ -109,6 +111,16 @@ final class Panel
     {
         return [
             'takeOver' => __('Use preview here', 'meet-the-frontend-live-preview-panel'),
+            'checkingTakeover' => __(
+                'Checking whether live preview can switch…',
+                'meet-the-frontend-live-preview-panel'
+            ),
+            'staleTab' => __(
+                'The saved post has changed since this tab opened',
+                'meet-the-frontend-live-preview-panel'
+            ),
+            'staleTabHelp' => __('Your edits stay in this tab.', 'meet-the-frontend-live-preview-panel'),
+            'reloadTakeover' => __('Reload and switch preview', 'meet-the-frontend-live-preview-panel'),
             'takingOver' => __('Switching…', 'meet-the-frontend-live-preview-panel'),
             'switchingPreview' => __('Switching live preview to this tab…', 'meet-the-frontend-live-preview-panel'),
             'handedOff' => __('Preview is paused here', 'meet-the-frontend-live-preview-panel'),

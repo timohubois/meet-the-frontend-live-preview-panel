@@ -152,7 +152,7 @@ function fixture(open = false, {
         inlineLauncher: inlineLauncher ? launcher : undefined,
         beforeMove() { lifecycle.push('before move'); }, afterMove() { lifecycle.push('after move'); },
         onOpen() { lifecycle.push('open'); view.setVisible(true); },
-        onClose() { lifecycle.push('close'); view.setVisible(false); }, onRetry(takeOver) { retryCalls.push(takeOver); },
+        onClose() { lifecycle.push('close'); view.setVisible(false); }, onRetry(takeOver, action) { retryCalls.push(action ?? takeOver); },
         onRefresh(follow = true) { refreshCalls.push({ follow, enabled: preferences.get('scrollToChanges') }); },
     });
     const panel = node('mtflpp-panel');
@@ -1313,6 +1313,22 @@ test('switching tabs offers a separate action without a second progress indicato
     h.view.report(panelStrings.closeOther, 'conflict', { reason: 'manual' });
     assert.equal(h.state.empty.action, 'Start preview');
     assert.equal(h.state.canRefresh, false);
+});
+
+test('a stale takeover shows only the vetted reload-and-switch action', () => {
+    const h = fixture(true, { labels: panelStrings });
+    h.view.report(panelStrings.checkingTakeover, 'conflict', { reason: 'checking-takeover', canRetry: false });
+    assert.equal(h.state.empty.retry, false);
+    h.view.report(panelStrings.staleTab, 'conflict', { reason: 'stale-tab', canRetry: false });
+    assert.equal(h.state.empty.retry, false);
+    assert.equal(h.state.empty.heading, panelStrings.staleTab);
+    assert.equal(h.state.empty.description, panelStrings.staleTabHelp);
+    h.actions.retry();
+    assert.deepEqual(h.retryCalls, []);
+    h.view.report(panelStrings.staleTab, 'conflict', { reason: 'stale-tab', canRetry: true });
+    assert.equal(h.state.empty.action, 'Reload and switch preview');
+    h.actions.retry();
+    assert.deepEqual(h.retryCalls, ['reload-takeover']);
 });
 
 test('ordinary updates and native saving never replace a retained frame with a placeholder or success notice', () => {

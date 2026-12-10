@@ -20,6 +20,11 @@ export function createBlockEditor(config) {
     const native = {
         // Check the DOM again at the write gate, even before the mutation observer has run.
         get ready() { return ready && !isBrowsingRevisions(); },
+        // Only offer reload when WordPress accounts for the edits. Legacy meta boxes and ACF
+        // can hold in-progress input outside the editor store.
+        canReloadForTakeover: () => native.ready && !native.saving && !acf
+            && editor()?.isSavingPost() === false && editor()?.isEditedPostDirty?.() === false
+            && select('core/edit-post')?.hasMetaBoxes?.() === false,
         notReady: config.strings.loading, notReadyState: 'loading', saving: false, idle: Promise.resolve(), title: config.postTitle,
     };
     let preview;

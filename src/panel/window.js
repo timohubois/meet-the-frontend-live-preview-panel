@@ -109,6 +109,8 @@ export function createPreviewPanel(strings, {
             return { heading: text, description: '', note: strings.tabEdits };
         }
         if (state === 'conflict') {
+            if (reason === 'stale-tab') return { heading: text, description: canReloadTab() ? '' : strings.staleTabHelp, note: '' };
+            if (reason === 'checking-takeover') return { heading: text, description: '', note: '' };
             const description = {
                 'handed-off': strings.handedOffHelp,
                 busy: strings.takeoverTimeoutHelp,
@@ -164,7 +166,12 @@ export function createPreviewPanel(strings, {
         controls.focus(empty.hidden ? 'actions' : 'empty-title');
     }
 
+    function canReloadTab() {
+        return current.reason === 'stale-tab' && current.canRetry;
+    }
+
     function retryLabel() {
+        if (canReloadTab()) return strings.reloadTakeover;
         if (current.reason === 'manual') return strings.startPreview;
         if (!takeOverAction) return strings.retry;
         return current.state === 'handover' ? strings.takingOver : strings.takeOver;
@@ -687,7 +694,8 @@ export function createPreviewPanel(strings, {
         refresh: () => { if (current.canRefresh) onRefresh(); },
         retry: () => {
             if (current.state !== 'handover' && (takeOverAction || (current.canRetry && ['error', 'conflict'].includes(current.state)))) {
-                onRetry(takeOverAction);
+                if (canReloadTab()) onRetry(false, 'reload-takeover');
+                else onRetry(takeOverAction);
             }
         },
         dismissNotice: () => {
