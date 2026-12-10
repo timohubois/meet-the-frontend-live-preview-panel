@@ -55,9 +55,9 @@ test('submission hints preserve core field types supplied by the screen owner', 
 const classicSource = await sourceForVm(new URL('../src/screens/classic-editor.js', import.meta.url));
 
 function classicFixture({ entries = [], controls = [], previewRowEvidence = false, response = {}, ready = true, acfEnabled = true,
-    browserAcf = true, fields: overrides = {} } = {}) {
-    const calls = [], requests = [], actions = new Map(), frames = new Map(), launcherEvents = new Map();
-    let destroyed = 0, acfDestroyed = 0, resolveRegions, nextFrame = 0;
+    browserAcf = true, opensByDefault = true, fields: overrides = {} } = {}) {
+    const calls = [], requests = [], actions = new Map(), frames = new Map(), timers = new Map(), launcherEvents = new Map();
+    let destroyed = 0, acfDestroyed = 0, resolveRegions, nextFrame = 0, nextTimer = 0, now = 0;
     const native = { destroy: () => destroyed++ };
     const launcher = {
         disabled: true,
@@ -73,6 +73,8 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
         strings: { integrationFailed: 'Integration failed', acfUnavailable: 'ACF unavailable', updating: 'Updating preview…' } };
     const context = {
         URLSearchParams, document: { getElementById: (id) => id === 'post' ? form : null },
+        setTimeout(callback, delay) { timers.set(++nextTimer, { callback, at: now + delay }); return nextTimer; },
+        clearTimeout: (id) => timers.delete(id),
         window: { addEventListener() {}, removeEventListener() {}, jQuery: () => ({ on() {}, off() {} }),
             requestAnimationFrame: (callback) => (frames.set(++nextFrame, callback), nextFrame),
             cancelAnimationFrame: (id) => frames.delete(id),
@@ -95,6 +97,7 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
             destroy() { acfDestroyed++; },
             ...overrides,
         }) }),
+        '../panel/window.js': { shouldOpenPreviewPanel: () => opensByDefault },
         '../preview/live-preview.js': { createLivePreview: (config, native, { resolveRenderedRegions }) => {
             resolveRegions = resolveRenderedRegions;
             return {
@@ -110,6 +113,10 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
     return { native, calls, requests, actions, launcher, resolveRegions, get destroyed() { return destroyed; },
         open: () => launcherEvents.get('click')?.(),
         paint() { for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(); },
+        wait(ms) {
+            now += ms;
+            for (const [id, { callback, at }] of [...timers]) if (at <= now && timers.delete(id)) callback();
+        },
         get acfDestroyed() { return acfDestroyed; } };
 }
 
@@ -157,8 +164,10 @@ test('Classic ACF allows the editor to paint after readiness before mounting the
     assert.equal(h.native.ready, false);
     assert.equal(h.launcher.disabled, false);
     assert.equal(h.native.beforePreview(), undefined, 'Native Preview has no live write to drain yet.');
+    h.wait(2799);
     assert.deepEqual(h.calls, []);
     h.actions.get('ready')();
+    h.wait(1);
     assert.equal(h.native.ready, true);
     h.paint();
     assert.deepEqual(h.calls, []);
@@ -168,9 +177,33 @@ test('Classic ACF allows the editor to paint after readiness before mounting the
     assert.equal(h.actions.size, 0);
 });
 
+test('Classic shows the waiting panel only after a slow ACF startup and resumes it on readiness', () => {
+    const h = classicFixture({ ready: false });
+    h.wait(2799);
+    assert.deepEqual(h.calls, []);
+    h.wait(1);
+    assert.deepEqual(h.calls, [['start', false]], 'Start with incomplete inputs, without a manual open.');
+    assert.equal(h.native.notReadyState, 'input-wait');
+    h.actions.get('ready')();
+    assert.deepEqual(h.calls, [['start', false], ['resume', true]], 'Resume the same panel rather than remounting.');
+    h.native.destroy();
+});
+
+test('Classic does not mount a remembered-closed panel during a slow ACF startup', () => {
+    const h = classicFixture({ ready: false, opensByDefault: false });
+    h.wait(3000);
+    assert.deepEqual(h.calls, []);
+    h.actions.get('ready')();
+    h.paint();
+    h.paint();
+    assert.deepEqual(h.calls, [['start', true]], 'Only mount after readiness, without explicitly opening.');
+    h.native.destroy();
+});
+
 test('Classic opens on request while ACF is still preparing its inputs', () => {
     const h = classicFixture({ ready: false });
     h.open();
+    h.wait(3000);
     assert.deepEqual(h.calls, [['start', false], ['open', false]]);
     h.actions.get('ready')();
     h.paint();
@@ -185,6 +218,13 @@ test('Classic without waiting ACF mounts immediately', () => {
         assert.deepEqual(h.calls, [['start', true]]);
         h.native.destroy();
     }
+});
+
+test('leaving Classic cancels the slow startup timer before ACF is ready', () => {
+    const h = classicFixture({ ready: false });
+    h.native.destroy();
+    h.wait(2800);
+    assert.deepEqual(h.calls, []);
 });
 
 test('leaving Classic cancels a preview mount queued after ACF readiness', () => {

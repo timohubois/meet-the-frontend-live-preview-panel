@@ -4,6 +4,12 @@ import { createPreviewControls, createPreviewLauncher } from './controls.js';
 import { createPreviewViewport } from './viewport.js';
 import { createPanelGeometry } from './geometry.js';
 
+const scope = 'meet-the-frontend-live-preview-panel';
+
+export function shouldOpenPreviewPanel(preferences = select(preferencesStore)) {
+    return preferences.get(scope, 'rememberVisibility') === false || preferences.get(scope, 'panelOpen') !== false;
+}
+
 // Bind the PHP-rendered panel. Never capture fields, fetch previews, acquire locks or control native saves.
 export function createPreviewPanel(strings, {
     postTitle = '', publicRedirect, inlineLauncher, nativeLauncher, canRememberVisibility = true,
@@ -11,7 +17,6 @@ export function createPreviewPanel(strings, {
 }) {
     const mainWindow = window;
     const mainDocument = document;
-    const scope = 'meet-the-frontend-live-preview-panel';
     const preferences = select(preferencesStore);
     const preferenceActions = dispatch(preferencesStore);
     // The old 'window' fit was capped at 100%. A new key distinguishes it from
@@ -70,7 +75,7 @@ export function createPreviewPanel(strings, {
         return { left, top, right, bottom, width: right - left, height: bottom - top };
     }
 
-    let visible = canRememberVisibility && (!rememberVisibility || preferences.get(scope, 'panelOpen') !== false);
+    let visible = canRememberVisibility && shouldOpenPreviewPanel(preferences);
     let suspended = false;
     let pipWindow;
     const savedLayout = preferences.get(scope, 'layout');
@@ -359,15 +364,19 @@ export function createPreviewPanel(strings, {
         resize.hidden = !movable;
         for (const edge of resizeEdges) edge.hidden = !movable || !usableEdge(edge.dataset.resizeEdge);
         const retry = takeOverAction || (current.canRetry && ['error', 'conflict'].includes(current.state));
-        const infoIcon = ['paused', 'conflict'].includes(current.state) || ['unavailable', 'browser', 'origin-mismatch'].includes(current.reason);
+        const infoIcon = ['unavailable', 'browser', 'origin-mismatch'].includes(current.reason);
         const emptyIcon = current.state === 'error' ? 'warning' : undefined;
         const loadingPreview = ['stale', 'loading'].includes(current.state) && current.text !== strings.saving;
+        let loadingCopy;
+        if (current.state === 'input-wait') loadingCopy = 'editor';
+        else if (loadingPreview) loadingCopy = 'preview';
         controls.update({
             inPage, inPip: !!pipWindow, movable, dock: geometry.dock,
             canRememberVisibility, rememberVisibility, rememberPosition, followChanges, device: responsiveViewport.device,
             busy: loadingPreview || (current.state === 'handover' && !current.hasPreview),
             empty: current.hasPreview ? null : {
-                ...presentation(), loadingCopy: loadingPreview,
+                ...presentation(), loadingCopy,
+                dotGrid: !!loadingCopy || ['paused', 'conflict', 'handover'].includes(current.state),
                 icon: infoIcon ? 'info' : emptyIcon,
                 retry, disabled: current.state === 'handover', close: current.state === 'error' && !retry,
                 action: retryLabel(),

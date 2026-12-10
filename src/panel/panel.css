@@ -180,10 +180,10 @@
     overflow: auto;
 }
 @media (forced-colors: none) {
-    .mtflpp-empty:has(> .mtflpp-placeholder[data-loading-copy]) {
+    .mtflpp-empty:has(> .mtflpp-placeholder[data-dot-grid]) {
         isolation: isolate;
     }
-    .mtflpp-empty:has(> .mtflpp-placeholder[data-loading-copy])::before {
+    .mtflpp-empty:has(> .mtflpp-placeholder[data-dot-grid])::before {
         position: absolute;
         z-index: -1;
         inset: 0;
@@ -256,6 +256,9 @@
 .mtflpp-placeholder .components-placeholder__fieldset:empty {
     display: none;
 }
+.mtflpp-empty .mtflpp-placeholder[data-dot-grid] .components-placeholder__fieldset {
+    margin-block-start: 8px;
+}
 .mtflpp-empty .mtflpp-placeholder[data-loading-copy] .components-placeholder__fieldset {
     margin-block-start: 0;
 }
@@ -270,23 +273,28 @@
 }
 .mtflpp-loading-lines > span {
     grid-area: 1 / 1;
-}
-.mtflpp-loading-lines > :not(:first-child) {
     opacity: 0;
+}
+.mtflpp-placeholder[data-loading-copy="preview"] .mtflpp-loading-lines > :first-child {
+    opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
     .mtflpp-loading-lines {
         --mtflpp-line-slot: 2800ms;
         --mtflpp-line-cycle: calc(6 * var(--mtflpp-line-slot));
         --mtflpp-line-fade-out: 150ms;
+        --mtflpp-line-start: var(--mtflpp-line-fade-out);
         --mtflpp-line-ease-out: cubic-bezier(0.333, 1, 0.667, 1);
+    }
+    .mtflpp-placeholder[data-loading-copy="editor"] .mtflpp-loading-lines {
+        --mtflpp-line-start: var(--mtflpp-line-slot);
     }
     .mtflpp-loading-lines > span {
         animation: mtflpp-line-cycle var(--mtflpp-line-cycle) var(--mtflpp-line-ease-out)
-            calc(var(--mtflpp-line-index) * var(--mtflpp-line-slot) + var(--mtflpp-line-fade-out)) infinite;
+            calc(var(--mtflpp-line-index) * var(--mtflpp-line-slot) + var(--mtflpp-line-start)) infinite;
     }
-    /* Show the first line at once. After its initial fade-out, join the repeating cycle. */
-    .mtflpp-loading-lines > :first-child {
+    /* Preview loading starts with a visible opener; editor waiting starts with a quiet slot. */
+    .mtflpp-placeholder[data-loading-copy="preview"] .mtflpp-loading-lines > :first-child {
         animation:
             mtflpp-line-intro var(--mtflpp-line-fade-out) var(--mtflpp-line-ease-out) var(--mtflpp-line-slot) forwards,
             mtflpp-line-cycle var(--mtflpp-line-cycle) var(--mtflpp-line-ease-out)
@@ -307,8 +315,7 @@
 }
 .mtflpp-empty-note {
     flex-basis: 100%;
-    margin-block: 8px 0;
-    margin-inline: 0;
+    margin: 0;
     color: var(--mtflpp-muted);
     font-size: 12px;
     line-height: 1.5;

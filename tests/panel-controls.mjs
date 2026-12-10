@@ -383,7 +383,7 @@ for (const mode of ['in-page', 'fullscreen', 'PiP']) {
 test('loading keeps a steady heading and toolbar spinner, with decorative copy outside spoken instructions', () => {
     const h = fixture();
     h.controls.update({ ...h.state, hasPreview: false, busy: true, canRefresh: false, empty: {
-        heading: 'Loading', description: 'Preparing', loadingCopy: true,
+        heading: 'Loading', description: 'Preparing', loadingCopy: 'preview', dotGrid: true,
     } });
     const refresh = h.nodes('Button').find(({ props }) => props['data-action'] === 'refresh');
     assert.equal(refresh.props.icon.type, 'Spinner');
@@ -408,7 +408,7 @@ test('loading keeps a steady heading and toolbar spinner, with decorative copy o
 test('each new load shuffles the lines after the opener without resetting the order on re-render', () => {
     let pick = 0;
     const h = fixture({ random: () => pick });
-    const loading = { ...h.state, hasPreview: false, empty: { heading: 'Loading', loadingCopy: true } };
+    const loading = { ...h.state, hasPreview: false, empty: { heading: 'Loading', loadingCopy: 'preview' } };
     const copy = () => h.nodes('div').find(({ props }) => props.className === 'mtflpp-loading-lines')
         .children.map(({ children }) => children[0]);
     h.controls.update(loading);
@@ -424,10 +424,31 @@ test('each new load shuffles the lines after the opener without resetting the or
     assert.deepEqual(new Set(next), new Set(first));
 });
 
+test('switching from editor readiness to preview loading starts the right copy', () => {
+    const h = fixture({ random: () => 0 });
+    const waiting = { ...h.state, hasPreview: false, busy: false, canRefresh: false, empty: {
+        heading: panelStrings.waitingForEditor, loadingCopy: 'editor', dotGrid: true,
+    } };
+    const placeholder = () => h.nodes('Placeholder')[0];
+    const lines = () => h.nodes('div').find(({ props }) => props.className === 'mtflpp-loading-lines');
+    h.controls.update(waiting);
+    assert.equal(placeholder().props['data-dot-grid'], true);
+    assert.equal(placeholder().props['data-loading-copy'], 'editor');
+    assert.equal(lines().props['aria-hidden'], true);
+    assert.deepEqual(new Set(lines().children.map(({ children }) => children[0])), new Set([
+        panelStrings.waitingChair, panelStrings.waitingNotebook, panelStrings.waitingPencil,
+        panelStrings.waitingWorkspace, panelStrings.waitingCables, panelStrings.waitingTools,
+    ]));
+    h.controls.update({ ...waiting, empty: { ...waiting.empty, loadingCopy: 'preview' } });
+    assert.equal(lines().children[0].children[0], panelStrings.loadingScene);
+    h.controls.update({ ...waiting, empty: { heading: panelStrings.pausedTitle, dotGrid: true } });
+    assert.equal(lines(), undefined, 'The grid can remain without changing text.');
+});
+
 test('non-loading placeholders expose their icon type for the shared empty-state layout', () => {
     const h = fixture();
     for (const icon of ['info', 'warning']) {
-        h.controls.update({ ...h.state, hasPreview: false, empty: { heading: 'Preview paused', icon } });
+        h.controls.update({ ...h.state, hasPreview: false, empty: { heading: 'Preview unavailable', icon } });
         assert.equal(h.nodes('Placeholder')[0].props['data-empty-icon'], icon);
     }
 });

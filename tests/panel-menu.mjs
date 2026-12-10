@@ -658,7 +658,7 @@ async function nativeViewportControlTests(strings) {
                 const popup = await showZoom();
                 popup.querySelector('input:checked').focus();
                 state = { ...state, hasPreview: false, busy: true, canRefresh: false,
-                    empty: { heading: strings.loading, description: strings.preparing, loadingCopy: true } };
+                    empty: { heading: strings.loading, description: strings.preparing, loadingCopy: 'preview', dotGrid: true } };
                 panel.dataset.hasPreview = 'false';
                 panel.querySelector('.mtflpp-devicebar').hidden = true;
                 panel.querySelector('.mtflpp-empty').hidden = false;
@@ -671,6 +671,20 @@ async function nativeViewportControlTests(strings) {
                     'Changing loading copy is decorative.');
                 check(!document.querySelector('.mtflpp-zoom-popover'), 'Unavailable previews cannot leave an orphaned Zoom popover.');
                 check(document.activeElement === panel.querySelector('[data-action="empty-title"]'), 'Focus returns from the portaled field to visible recovery.');
+                const loadingLines = panel.querySelector('.mtflpp-loading-lines');
+                controls.update({ ...state, busy: false,
+                    empty: { ...state.empty, heading: strings.waitingForEditor, description: '', loadingCopy: 'editor' } });
+                check(!panel.querySelector('.components-spinner'), 'Only waiting for the preview itself needs a spinner.');
+                check(panel.querySelector('.mtflpp-placeholder[data-dot-grid][data-loading-copy="editor"]')
+                    && panel.querySelector('.mtflpp-loading-lines').children.length === 6
+                    && !loadingLines.isConnected, 'Editor readiness uses the shared grid and starts its own animation.');
+                controls.update({ ...state, busy: false,
+                    empty: { heading: strings.conflict, note: strings.tabEdits, dotGrid: true, retry: true, action: strings.takeOver } });
+                const takeover = panel.querySelector('[data-action="retry"]');
+                check(panel.querySelector('.mtflpp-placeholder[data-dot-grid]') && !panel.querySelector('.mtflpp-loading-lines')
+                    && takeover?.textContent === strings.takeOver
+                    && takeover.previousElementSibling?.textContent === strings.tabEdits,
+                'Tab conflict keeps the grid and explains the native action without rotation.');
             }
             if (mode === 'PiP' && width === 480) {
                 viewport.setZoom(80);
