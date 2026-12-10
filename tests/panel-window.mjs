@@ -448,14 +448,11 @@ test('pending, loading, ready and problem states keep refresh activity and acces
     const status = h.node('mtflpp-panel [role="status"]');
     h.view.report('Loading preview…', 'loading', { hasPreview: false });
     assert.equal(status.textContent, 'Loading preview…');
-    assert.equal(h.state.empty.icon, undefined);
     assert.equal(h.state.empty.loadingCopy, 'preview');
-    assert.equal(h.state.empty.dotGrid, true);
     assert.equal(h.state.busy, true, 'The toolbar shows activity during the first load.');
     h.view.report(panelStrings.updating, 'input-wait', { hasPreview: false });
     assert.equal(status.textContent, panelStrings.waitingForEditor);
     assert.equal(h.state.empty.loadingCopy, 'editor');
-    assert.equal(h.state.empty.dotGrid, true);
     assert.equal(h.state.busy, false, 'Editor readiness is not a preview load.');
     h.view.report(panelStrings.updating, 'stale', { hasPreview: true });
     assert.equal(status.textContent, 'Updating preview…');
@@ -1073,8 +1070,7 @@ test('no-frame and retained-frame recovery use native UI models without weakenin
     const h = fixture(true);
     assert.equal(h.state.busy, true);
     h.view.report('Failed', 'error', { canRetry: true });
-    assert.equal(h.state.empty.icon, 'warning', 'Failed preview loading keeps its native warning icon.');
-    assert.equal(h.state.empty.dotGrid, false, 'Errors stay plain.');
+    assert.equal(h.state.empty.loadingCopy, undefined, 'Errors keep their recovery instructions instead of rotating copy.');
     assert.equal(h.state.empty.retry, true);
     assert.equal(h.state.empty.close, false);
     h.actions.retry();
@@ -1085,8 +1081,6 @@ test('no-frame and retained-frame recovery use native UI models without weakenin
     h.actions.retry();
     assert.deepEqual(h.retryCalls, [false]);
     h.view.report('Other tab', 'conflict', { canTakeOver: true });
-    assert.equal(h.state.empty.icon, undefined);
-    assert.equal(h.state.empty.dotGrid, true);
     assert.equal(h.state.empty.loadingCopy, undefined, 'A conflict needs action, not rotating copy.');
     h.actions.retry();
     assert.deepEqual(h.retryCalls, [false, true]);
@@ -1206,8 +1200,6 @@ for (const hasPreview of [false, true]) {
             assert.equal(h.node('mtflpp-panel .mtflpp-feedback').hidden, false);
         } else {
             assert.equal(h.state.busy, false);
-            assert.equal(h.state.empty.icon, undefined);
-            assert.equal(h.state.empty.dotGrid, true);
             assert.equal(h.state.empty.loadingCopy, undefined);
         }
         h.view.report('Refreshed', 'ready', { hasPreview: true, canRefresh: true });
@@ -1234,8 +1226,6 @@ for (const hasPreview of [false, true]) {
             assert.equal(content.status, 'info');
             assert.equal(content.dismissible, false);
         } else {
-            assert.equal(content.icon, undefined);
-            assert.equal(content.dotGrid, true);
             assert.equal(content.loadingCopy, undefined);
             assert.equal(h.state.busy, false);
         }
@@ -1262,7 +1252,6 @@ for (const hasPreview of [false, true]) {
         } else {
             assert.equal(h.state.notice, null);
             assert.equal(h.state.busy, false);
-            assert.equal(content.icon, 'info');
         }
     });
 }

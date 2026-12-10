@@ -180,10 +180,10 @@
     overflow: auto;
 }
 @media (forced-colors: none) {
-    .mtflpp-empty:has(> .mtflpp-placeholder[data-dot-grid]) {
+    .mtflpp-empty:has(> .mtflpp-placeholder) {
         isolation: isolate;
     }
-    .mtflpp-empty:has(> .mtflpp-placeholder[data-dot-grid])::before {
+    .mtflpp-empty:has(> .mtflpp-placeholder)::before {
         position: absolute;
         z-index: -1;
         inset: 0;
@@ -210,29 +210,14 @@
 .mtflpp-placeholder .components-placeholder__label {
     align-self: center;
     justify-content: center;
-    gap: 10px;
     max-inline-size: 100%;
     font-size: 18px;
     line-height: 1.4;
-}
-.mtflpp-placeholder[data-empty-icon] .components-placeholder__label {
-    flex-direction: column;
 }
 .mtflpp-empty-title {
     margin: 0;
     color: var(--mtflpp-text);
     font: inherit;
-}
-.mtflpp-placeholder .components-placeholder__label svg {
-    flex-shrink: 0;
-    margin: 0;
-}
-.mtflpp-placeholder[data-empty-icon] .components-placeholder__label > svg {
-    inline-size: 32px;
-    block-size: 32px;
-}
-.mtflpp-placeholder[data-empty-icon="info"] .components-placeholder__label > svg {
-    color: var(--mtflpp-accent);
 }
 /* Block Placeholder hides instructions at medium widths; recovery instructions must remain readable here. */
 .mtflpp-empty .mtflpp-placeholder .components-placeholder__instructions {
@@ -250,14 +235,11 @@
     justify-content: center;
     gap: 8px;
     inline-size: 100%;
-    margin-block: 16px 0;
+    margin-block: 8px 0;
     margin-inline: 0;
 }
 .mtflpp-placeholder .components-placeholder__fieldset:empty {
     display: none;
-}
-.mtflpp-empty .mtflpp-placeholder[data-dot-grid] .components-placeholder__fieldset {
-    margin-block-start: 8px;
 }
 .mtflpp-empty .mtflpp-placeholder[data-loading-copy] .components-placeholder__fieldset {
     margin-block-start: 0;

@@ -15,8 +15,9 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     let acf;
     const editors = new Set();
     let destroyed = false;
+    let savedDraft = config.savedDraftUrl ? { base: config.base, fields: undefined } : null;
     nativeEditor.title = document.getElementById('title')?.value ?? config.postTitle;
-    function capturePreview(followChanges) {
+    function captureForm() {
         if (destroyed) throw new Error('This editor session has ended.');
         capturing = true;
         let values;
@@ -31,15 +32,17 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         for (const [name, value] of values) {
             if (typeof value === 'string' && ['post_title', 'content', 'excerpt'].includes(name)) data.append(name, value);
         }
-        const coreValues = followChanges && Object.fromEntries([...data].map(([key, value]) => [
-            key, { type: key === 'post_title' ? 'text' : 'html', value },
-        ]));
         inputs.run(() => acf?.appendFormFields(data, values));
         if (inputs.error) throw inputs.error;
+        return data;
+    }
+    function previewRequest(data, followChanges) {
         if (!followChanges) {
             data.set('base', config.base);
             return { data };
         }
+        const coreValues = Object.fromEntries([...data].filter(([key]) => ['post_title', 'content', 'excerpt'].includes(key))
+            .map(([key, value]) => [key, { type: key === 'post_title' ? 'text' : 'html', value }]));
         let hints = submittedValues(data, coreValues, form);
         try { hints = acf?.comparisonValues(hints, data) ?? hints; }
         catch { /* Optional hints do not prevent a valid preview. */ }
@@ -61,8 +64,20 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         if (config.previewRowEvidence) requestRowMarkers(data);
         return { data, comparisonValues, rowFields, rowSubmission };
     }
+    function matchesSavedDraft(data) {
+        return savedDraft && savedDraft.base === config.base && savedDraft.fields === data.toString();
+    }
     nativeEditor.preparePreview = async (followChanges = true) => {
-        const { data, comparisonValues, rowFields, rowSubmission } = capturePreview(followChanges);
+        const formData = captureForm();
+        if (matchesSavedDraft(formData)) {
+            // Keep the loaded fields as evidence for following the first live edit.
+            const { comparisonValues, rowSubmission } = previewRequest(formData, followChanges);
+            return { url: config.savedDraftUrl, comparisonValues, rowSubmission,
+                stillMatches: () => matchesSavedDraft(captureForm()) };
+        }
+        // Once the author has edits, use the normal live source and save coordination.
+        savedDraft = null;
+        const { data, comparisonValues, rowFields, rowSubmission } = previewRequest(formData, followChanges);
         const response = await fetch(config.endpoint, {
             method: 'POST', credentials: 'same-origin',
             headers: { 'X-WP-Nonce': config.nonce }, body: data,
@@ -70,7 +85,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         const result = await response.json();
         if (!response.ok) throw Object.assign(new Error(result.message || config.strings.failed), { code: result.code });
         const stillMatches = () => {
-            const current = capturePreview(followChanges);
+            const current = previewRequest(captureForm(), followChanges);
             return current.data.toString() === data.toString() && (!followChanges
                 || JSON.stringify(current.comparisonValues) === JSON.stringify(comparisonValues));
         };
@@ -112,6 +127,11 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     function handleChange(action) {
         if (capturing || destroyed) return;
         const waiting = inputs.run(() => acf && !acf.ready);
+        if (!waiting && !inputs.error && savedDraft && savedDraft.fields === undefined) {
+            // Capture before the panel opens, after ACF initializes its conditional fields.
+            try { savedDraft.fields = captureForm().toString(); }
+            catch { savedDraft = null; } // If we can't establish a clean baseline, use the normal live path.
+        }
         const ready = !waiting && !inputs.error;
         const becameReady = nativeEditor.ready === false && ready;
         nativeEditor.ready = ready;
@@ -149,10 +169,17 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         nativePreviewError = inputs.error || error || acfError;
         preview?.resume(nativePreviewError);
     };
+    function onEditorChange(event) {
+        // WYSIWYG edits arrive in the editor iframe, outside the form's native input listener.
+        if (!capturing && savedDraft && savedDraft.fields === undefined && event?.type?.toLowerCase() === 'input') {
+            savedDraft = null;
+        }
+        changed(event);
+    }
     function watchEditor(editor) {
         if (destroyed || !editor || editors.has(editor)) return;
         editors.add(editor);
-        editor.on('input change undo redo SetContent', changed);
+        editor.on('input change undo redo SetContent', onEditorChange);
     }
     if (window.tinymce) {
         window.tinymce.editors.forEach(watchEditor);
@@ -182,21 +209,33 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         form.removeEventListener('click', onSaveClick, true);
         form.removeEventListener('submit', onSaveSubmit, true);
         window.removeEventListener('pagehide', onPageHide);
+        document.removeEventListener?.('click', onRestoreBackup, true);
         window.tinymce?.off('AddEditor', onEditorAdded);
         window.jQuery?.(document).off('tinymce-editor-init.mtflppClassicEditor', onEditorInitialized);
-        for (const editor of editors) editor.off('input change undo redo SetContent', changed);
+        for (const editor of editors) editor.off('input change undo redo SetContent', onEditorChange);
         editors.clear();
         destroyNative?.();
     };
     function onPageHide(event) { if (!event.persisted) nativeEditor.destroy(); }
     window.addEventListener('pagehide', onPageHide);
     nativeEditor.isValidating = () => inputs.run(() => acf?.isValidating()) ?? false;
+    function onRestoreBackup(event) {
+        if (!event.target.closest?.('#local-storage-notice .restore-backup')) return;
+        // Core can restore title and excerpt directly without emitting form input events.
+        savedDraft = null;
+        changed();
+    }
+    if (savedDraft) document.addEventListener('click', onRestoreBackup, true);
     function onFieldChange(event) {
+        const core = ['post_title', 'content', 'excerpt'].includes(event.target.name);
+        if (event.isTrusted && savedDraft && savedDraft.fields === undefined && (core || event.target.closest?.('.acf-field'))) {
+            savedDraft = null;
+        }
         if (event.target.name === 'post_title') {
             nativeEditor.title = event.target.value;
             preview?.setTitle(nativeEditor.title);
         }
-        if (['post_title', 'content', 'excerpt'].includes(event.target.name)) changed(event);
+        if (core) changed(event);
     }
     nativeEditor.onFieldChange = onFieldChange;
     form.addEventListener('input', onFieldChange);

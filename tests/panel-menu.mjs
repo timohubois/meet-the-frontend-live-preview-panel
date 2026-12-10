@@ -658,7 +658,7 @@ async function nativeViewportControlTests(strings) {
                 const popup = await showZoom();
                 popup.querySelector('input:checked').focus();
                 state = { ...state, hasPreview: false, busy: true, canRefresh: false,
-                    empty: { heading: strings.loading, description: strings.preparing, loadingCopy: 'preview', dotGrid: true } };
+                    empty: { heading: strings.loading, description: strings.preparing, loadingCopy: 'preview' } };
                 panel.dataset.hasPreview = 'false';
                 panel.querySelector('.mtflpp-devicebar').hidden = true;
                 panel.querySelector('.mtflpp-empty').hidden = false;
@@ -675,16 +675,23 @@ async function nativeViewportControlTests(strings) {
                 controls.update({ ...state, busy: false,
                     empty: { ...state.empty, heading: strings.waitingForEditor, description: '', loadingCopy: 'editor' } });
                 check(!panel.querySelector('.components-spinner'), 'Only waiting for the preview itself needs a spinner.');
-                check(panel.querySelector('.mtflpp-placeholder[data-dot-grid][data-loading-copy="editor"]')
+                const hasGrid = () => getComputedStyle(panel.querySelector('.mtflpp-empty'), '::before').backgroundImage !== 'none';
+                check(hasGrid() && panel.querySelector('.mtflpp-placeholder[data-loading-copy="editor"]')
                     && panel.querySelector('.mtflpp-loading-lines').children.length === 6
                     && !loadingLines.isConnected, 'Editor readiness uses the shared grid and starts its own animation.');
                 controls.update({ ...state, busy: false,
-                    empty: { heading: strings.conflict, note: strings.tabEdits, dotGrid: true, retry: true, action: strings.takeOver } });
+                    empty: { heading: strings.conflict, note: strings.tabEdits, retry: true, action: strings.takeOver } });
                 const takeover = panel.querySelector('[data-action="retry"]');
-                check(panel.querySelector('.mtflpp-placeholder[data-dot-grid]') && !panel.querySelector('.mtflpp-loading-lines')
+                check(hasGrid() && !panel.querySelector('.mtflpp-loading-lines')
                     && takeover?.textContent === strings.takeOver
                     && takeover.previousElementSibling?.textContent === strings.tabEdits,
                 'Tab conflict keeps the grid and explains the native action without rotation.');
+                controls.update({ ...state, busy: false, empty: { heading: strings.failed, description: strings.failedHelp,
+                    retry: true, action: strings.retry } });
+                check(hasGrid() && !panel.querySelector('.mtflpp-empty svg, .mtflpp-loading-lines, .components-spinner')
+                    && panel.querySelector('.mtflpp-empty-title')?.textContent === strings.failed
+                    && panel.querySelector('[data-action="retry"]')?.textContent === strings.retry,
+                'A failed first load keeps the grid and shows text and Try again without an icon.');
             }
             if (mode === 'PiP' && width === 480) {
                 viewport.setZoom(80);

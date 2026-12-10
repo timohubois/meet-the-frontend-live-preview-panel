@@ -364,8 +364,6 @@ export function createPreviewPanel(strings, {
         resize.hidden = !movable;
         for (const edge of resizeEdges) edge.hidden = !movable || !usableEdge(edge.dataset.resizeEdge);
         const retry = takeOverAction || (current.canRetry && ['error', 'conflict'].includes(current.state));
-        const infoIcon = ['unavailable', 'browser', 'origin-mismatch'].includes(current.reason);
-        const emptyIcon = current.state === 'error' ? 'warning' : undefined;
         const loadingPreview = ['stale', 'loading'].includes(current.state) && current.text !== strings.saving;
         let loadingCopy;
         if (current.state === 'input-wait') loadingCopy = 'editor';
@@ -376,8 +374,6 @@ export function createPreviewPanel(strings, {
             busy: loadingPreview || (current.state === 'handover' && !current.hasPreview),
             empty: current.hasPreview ? null : {
                 ...presentation(), loadingCopy,
-                dotGrid: !!loadingCopy || ['paused', 'conflict', 'handover'].includes(current.state),
-                icon: infoIcon ? 'info' : emptyIcon,
                 retry, disabled: current.state === 'handover', close: current.state === 'error' && !retry,
                 action: retryLabel(),
             },

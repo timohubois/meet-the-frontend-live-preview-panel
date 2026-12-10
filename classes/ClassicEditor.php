@@ -9,7 +9,8 @@ final class ClassicEditor
 {
     public function __construct(
         private readonly LivePreview $preview,
-        private readonly Panel $panel
+        private readonly Panel $panel,
+        private readonly FrontendPreview $frontend
     ) {
         add_action('admin_enqueue_scripts', [$this, 'enqueueEditor']);
         add_action('post_submitbox_minor_actions', [$this, 'renderLauncher']);
@@ -73,11 +74,12 @@ final class ClassicEditor
             return;
         }
 
-        $this->panel->enqueue(
-            'classic-editor',
-            $this->panel->liveConfig($post, $this->preview),
-            ['jquery', 'autosave']
-        );
+        $config = $this->panel->liveConfig($post, $this->preview);
+        // Render the saved draft without racing another editor page for its live revision.
+        if ($post->post_status === 'draft') {
+            $config['savedDraftUrl'] = $this->frontend->savedPreviewUrl($post, $post->ID);
+        }
+        $this->panel->enqueue('classic-editor', $config, ['jquery', 'autosave']);
     }
 
     public function renderPanel(): void

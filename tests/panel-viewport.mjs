@@ -874,6 +874,8 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
         const responses = new Map([...modules, ['/', html], ['/page', page],
             ['/edit-before', editPage('Original')], ['/edit-after', editPage('Changed')],
             ['/unmarked', page.replace(/<meta[^>]+>/, '')], ['/plain', 'Native text output'],
+            ['/denied', '<!doctype html><p data-mtflpp-preview-error="trusted-scroll">Preview expired</p>'],
+            ['/unrelated-denial', '<!doctype html><p data-mtflpp-preview-error="different-token">Native error</p>'],
             ['/rewrite', '<!doctype html><script>history.replaceState(null, "", "/unmarked")</script><main>Rewritten URL</main>']]);
         let heldEdit;
         const server = createServer((request, response) => {
@@ -891,6 +893,7 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
             }
             response.setHeader('Content-Type', path === '/plain' ? 'text/plain' : modules.has(path) ? 'text/javascript' : 'text/html');
             if (path === '/edit-held') { heldEdit = response; return; }
+            if (['/denied', '/unrelated-denial'].includes(path)) response.statusCode = 403;
             response.end(responses.get(path) ?? '');
         });
         const rejectPending = (error) => {
@@ -1384,7 +1387,23 @@ testInChromium('trusted input verifies independent scrolling and DPR-corrected p
                 assert.equal(await evaluate('frame.contentWindow.scrollY'), await evaluate('wheelFollow.oldScroll'),
                     'A pending reveal must not scroll after the user takes control.');
             });
-            for (const path of ['unmarked', 'plain']) await t.test(`${path}: native output is displayed without scroll containment`, async () => {
+            await t.test('a matched denial rejects the frame load without replacing the last preview', async () => {
+                const result = await evaluate(`(async () => {
+                    const url = path => location.origin + path + '?mtflpp_token=trusted-scroll';
+                    const reject = () => preview.load(url('/denied'), () => true).then(() => null, error => error.message);
+                    await preview.load(url('/page'), () => true);
+                    const previous = document.querySelector('iframe');
+                    const replacementFailure = await reject();
+                    const kept = document.querySelector('iframe') === previous && document.querySelectorAll('iframe').length === 1;
+                    preview.clear();
+                    const startupFailure = await reject();
+                    const empty = document.querySelectorAll('iframe').length === 0;
+                    await preview.load(url('/page'), () => true);
+                    return {replacementFailure, kept, startupFailure, empty, recovered: reports.at(-1).state};
+                })()`);
+                assert.deepEqual(result, {replacementFailure:'Failed', kept:true, startupFailure:'Failed', empty:true, recovered:'ready'});
+            });
+            for (const path of ['unmarked', 'plain', 'unrelated-denial']) await t.test(`${path}: native output is displayed without scroll containment`, async () => {
                 await evaluate(`preview.load(new URL('/${path}?mtflpp_token=trusted-scroll', location.href).href, () => true)`);
                 const output = await evaluate(`(() => {
                     const frame = document.querySelector('iframe'), doc = frame.contentDocument;

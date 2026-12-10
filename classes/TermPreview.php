@@ -155,38 +155,34 @@ final class TermPreview
         $token = isset($_GET['mtflpp_token']) && is_string($_GET['mtflpp_token'])
             // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Exact token format verified below.
             ? wp_unslash($_GET['mtflpp_token']) : '';
+        $isolated = isset($_GET['mtflpp_isolated']) && $_GET['mtflpp_isolated'] === '1';
         $term = $id ? get_term($id) : null;
         if (
             !$term instanceof WP_Term || !$this->canEdit($term)
             || !preg_match('/^([a-f0-9]{32})-([a-f0-9]{10})$/D', $token, $parts)
             || !wp_verify_nonce($parts[2], $this->nonceAction($term, $parts[1]))
         ) {
-            $this->expired();
+            $this->expired($token, $isolated);
             return;
         }
 
         $source = get_transient($this->storageKey($term));
         if (!is_array($source) || !hash_equals($source['token'] ?? '', $token)) {
-            $this->expired();
+            $this->expired($token, $isolated);
             return;
         }
-        $isolated = isset($_GET['mtflpp_isolated']) && $_GET['mtflpp_isolated'] === '1';
         $capture = isset($_GET['mtflpp_source']) && $_GET['mtflpp_source'] === '1';
         add_action('template_redirect', function () use ($term, $source, $isolated, $capture): void {
             $this->renderArchive($term, $source, $isolated, $capture);
         }, -1);
     }
 
-    private function expired(): void
+    private function expired(string $token, bool $isolated): void
     {
-        wp_die(
-            esc_html__(
-                'This term preview has expired or can’t be opened. Refresh it from the term editor.',
-                'meet-the-frontend-live-preview-panel'
-            ),
-            '',
-            ['response' => 403]
-        );
+        PreviewDocument::denyAccess($token, $isolated, __(
+            'This term preview has expired or can’t be opened. Refresh it from the term editor.',
+            'meet-the-frontend-live-preview-panel'
+        ));
     }
 
     private function renderArchive(WP_Term $term, array $source, bool $isolated, bool $capture): void

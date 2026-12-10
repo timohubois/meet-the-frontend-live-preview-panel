@@ -101,6 +101,7 @@ final class FrontendPreview
         $token = isset($_GET['mtflpp_token']) && is_string($_GET['mtflpp_token'])
             ? sanitize_text_field(wp_unslash($_GET['mtflpp_token'])) : '';
         $saved = isset($_GET['mtflpp_saved']);
+        $isolated = isset($_GET['mtflpp_isolated']) && $_GET['mtflpp_isolated'] === '1';
         $source = null;
         if ($saved) {
             if ($_GET['mtflpp_saved'] === '1' && $postId && $revisionId) {
@@ -112,14 +113,11 @@ final class FrontendPreview
             $authorized = $source !== null;
         }
         if (!$authorized) {
-            wp_die(
-                esc_html__(
-                    'This preview has expired or can’t be opened. Open a new preview from the editor or Revisions page.', // phpcs:ignore Generic.Files.LineLength.TooLong -- Keep the translatable message intact.
-                    'meet-the-frontend-live-preview-panel'
-                ),
-                '',
-                ['response' => 403]
-            );
+            PreviewDocument::denyAccess($token, $isolated, __(
+                'This preview has expired or can’t be opened. Open a new preview from the editor or Revisions page.',
+                'meet-the-frontend-live-preview-panel'
+            ));
+            return;
         }
 
         // Document-only exceptions must not follow a new source before its frontend route is matched.
@@ -128,7 +126,7 @@ final class FrontendPreview
         $this->previewPostId = $postId;
         $this->previewSiteId = get_current_blog_id();
         $this->previewToken = $token;
-        $this->isolated = isset($_GET['mtflpp_isolated']) && $_GET['mtflpp_isolated'] === '1';
+        $this->isolated = $isolated;
         $this->source = sanitize_post($source);
         $this->saved = $saved;
         $this->sourceRequested = isset($_GET['mtflpp_source']) && $_GET['mtflpp_source'] === '1';

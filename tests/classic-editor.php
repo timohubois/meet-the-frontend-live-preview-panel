@@ -63,6 +63,7 @@ try {
     $check($hasLauncher($wrapper), 'A same-post wrapper passed to the hook must get a launcher.');
     $GLOBALS['post'] = $wrapper;
     $check($hasLauncher($wrapper) && $hasPanel(), 'Replacing global post with a same-post wrapper must be safe.');
+    $history = wp_get_post_revisions($postId);
     do_action('admin_enqueue_scripts', 'post.php');
     $inline = implode("\n", wp_scripts()->get_data('meet-the-frontend-live-preview-panel', 'before'));
     $config = json_decode(substr($inline, strpos($inline, ' = ') + 3, -1), true, 512, JSON_THROW_ON_ERROR);
@@ -70,6 +71,13 @@ try {
         [$config['postId'], $config['postTitle']] === [$postId, $post->post_title],
         'Enqueued preview configuration must use the core post.'
     );
+    parse_str(wp_parse_url($config['savedDraftUrl'], PHP_URL_QUERY), $saved);
+    $check(
+        (int) $saved['mtflpp_post'] === $postId && (int) $saved['mtflpp_revision'] === $postId
+            && $saved['mtflpp_saved'] === '1' && $saved['mtflpp_token'] !== '',
+        'A saved draft should initialize from the authorized current-post source, not a mutable revision.'
+    );
+    $check(wp_get_post_revisions($postId) === $history, 'Enqueueing the preview must not change native history.');
     if (class_exists(\Timber\Timber::class)) {
         $timber = \Timber\Timber::get_post($postId);
         $GLOBALS['post'] = $timber;

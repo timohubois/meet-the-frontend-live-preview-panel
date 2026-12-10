@@ -1,5 +1,4 @@
 import {
-    caution,
     check,
     chevronDown,
     closeSmall as close,
@@ -7,7 +6,6 @@ import {
     dragHandle,
     fullscreen,
     fullscreenExit,
-    info,
     mobile,
     moreVertical,
     navigationOverlay,
@@ -23,8 +21,6 @@ export const icons = {
     compact: fullscreenExit,
     pip: navigationOverlay,
     move: dragHandle,
-    warning: caution,
-    info,
     close,
     check,
     chevron: chevronDown,

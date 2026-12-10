@@ -21,6 +21,7 @@ final class IsolationHeadersFixture
     public static bool $target = true;
     public static array $headers = [];
     public static int $sent = 0;
+    public static ?array $denial = null;
 }
 
 function function_exists(string $name): bool
@@ -45,6 +46,11 @@ function header(string $value): void
         static fn (string $header): bool => strtolower(trim(explode(':', $header, 2)[0])) !== $name
     ));
     IsolationHeadersFixture::$headers[] = $value;
+}
+
+function wp_die(string $message, string $title, array $args): void
+{
+    IsolationHeadersFixture::$denial = [$message, $args['response']];
 }
 
 function wp_is_cross_origin_isolated_request(): bool
@@ -134,4 +140,18 @@ foreach ([false, true] as $coreApi) {
         }
     }
 }
-WP_CLI::success('Preview responses protect referrers and preserve site isolation policies.');
+IsolationHeadersFixture::$headers = [];
+IsolationHeadersFixture::$coreApi = true;
+IsolationHeadersFixture::$coreIsolated = false;
+PreviewDocument::denyAccess('test"token', true, 'Expired <preview>');
+$check(
+    IsolationHeadersFixture::$denial === [
+        '<p data-mtflpp-preview-error="test&quot;token">Expired &lt;preview&gt;</p>', 403,
+    ],
+    'The 403 response needs a distinct, escaped marker for the iframe loader.'
+);
+$check(
+    IsolationHeadersFixture::$headers === [$referrerPolicy, $isolationPolicy],
+    'The denial must be readable by the isolated editor without forwarding preview URLs.'
+);
+WP_CLI::success('Preview and denial responses protect referrers and preserve site isolation policies.');
