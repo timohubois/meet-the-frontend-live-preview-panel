@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: preview, live preview, block editor
 Requires at least: 6.9
 Tested up to: 7.2
-Stable tag: 1.4.2
+Stable tag: 1.4.3
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -112,6 +112,12 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 8. Keep the preview in a separate Picture-in-Picture window where supported.
 
 == Changelog ==
+
+= 1.4.3 =
+
+* Keep the current preview visible while moving or resizing the panel, then refresh it after the gesture.
+* Reduce interruptions during preview updates while keeping Scroll to my changes available on large pages.
+* Preserve manual scrolling during refreshes and keep following edits after resizing a cropped preview when the user has not scrolled.
 
 = 1.4.2 =
 
