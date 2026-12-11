@@ -27,8 +27,8 @@ $originalUser = get_current_user_id();
 $postId = $user = 0;
 $field = 'field_mtflpp_renderer_rows';
 $text = 'field_mtflpp_renderer_text';
-$policy = 'Mtflpp/previewRowRenderFilter';
-$renderer = 'ExampleTheme/renderRow';
+$policy = 'Mtflpp/acf/flexibleContent/getLayoutRenderHook';
+$renderer = 'ExampleTheme/layoutHtml';
 $selection = $renderer;
 $selections = [];
 $select = static function ($default) use (&$selection, &$selections) {
