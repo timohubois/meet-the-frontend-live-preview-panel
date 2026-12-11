@@ -56,8 +56,7 @@ final class Timber
         $this->previewSiteId = get_current_blog_id();
         $this->source = sanitize_post($source);
         $this->fields = $saved ? [] : LivePreview::livePostFields($sourceId);
-        $terms = $saved ? [] : get_post_meta($sourceId, LivePreview::TERMS_META, true);
-        $this->terms = is_array($terms) ? $terms : [];
+        $this->terms = $saved ? [] : LivePreview::liveTermAssignments($sourceId);
         // Timber 1 has the eager import_custom() API; Timber 2 uses import and class hooks instead.
         $isTimber1 = method_exists(\Timber\Post::class, 'import_custom');
         if (!$isTimber1) {

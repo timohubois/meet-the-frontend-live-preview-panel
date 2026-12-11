@@ -6,6 +6,7 @@ use MeetTheFrontendLivePreviewPanel\LivePreview;
 use Closure;
 use WP_Error;
 use WP_Hook;
+use WP_Term;
 
 /** Keep ACF's field, save and preview contracts outside the preview coordinator. */
 final class Acf
@@ -22,6 +23,7 @@ final class Acf
     private int $previewPostId = 0;
     private int $sourceId = 0;
     private bool $readOnly = false;
+    private array $termAssignments = [];
     private ?Closure $restoreTaxonomyLoad = null;
 
     public function configureEditor(array &$config, array &$dependencies): void
@@ -353,6 +355,24 @@ final class Acf
         );
     }
 
+    /** Simulated Save Terms assignments, never individual taxonomy field values. */
+    public static function previewTermAssignments(int $sourceId): array
+    {
+        $stored = get_metadata('post', $sourceId, self::TERMS_META, true);
+        $assignments = [];
+        foreach (is_array($stored) ? $stored : [] as $taxonomy => $ids) {
+            if (!is_string($taxonomy) || !taxonomy_exists($taxonomy) || !is_array($ids)) {
+                continue;
+            }
+            // Native Save Terms ignores IDs from other taxonomies. Keep grouped Timber queries from
+            // accepting those IDs under a different taxonomy, and preserve explicit empty assignments.
+            $valid = array_filter($ids, static fn ($id): bool =>
+                is_int($id) && $id > 0 && WP_Term::get_instance($id, $taxonomy) instanceof WP_Term);
+            $assignments[$taxonomy] = array_values(array_unique($valid));
+        }
+        return $assignments;
+    }
+
     /** Bind only an authorized source; saved history must also reject redirected ACF writes. */
     public function bindPreview(int $postId, int $sourceId, bool $readOnly = false): void
     {
@@ -378,6 +398,7 @@ final class Acf
             add_filter('acf/pre_update_metadata', [$this, 'preventSourceWrite'], PHP_INT_MAX, 2);
             add_filter('acf/pre_delete_metadata', [$this, 'preventSourceWrite'], PHP_INT_MAX, 2);
         } else {
+            $this->termAssignments = LivePreview::liveTermAssignments($sourceId);
             $this->restoreTaxonomyLoad = $this->wrapFieldCallback(
                 'acf/load_value/type=taxonomy',
                 'taxonomy',
@@ -408,6 +429,7 @@ final class Acf
         $this->previewPostId = 0;
         $this->sourceId = 0;
         $this->readOnly = false;
+        $this->termAssignments = [];
     }
 
     /** Supply Load Terms at the ACF boundary, before the encoded object type is lost. */
@@ -417,10 +439,7 @@ final class Acf
         if (!$id || ($id !== $this->sourceId && $id !== $this->previewPostId) || empty($field['load_terms'])) {
             return $native($value, $postId, $field);
         }
-        $taxonomy = $field['taxonomy'];
-        $acfTerms = get_metadata('post', $this->sourceId, self::TERMS_META, true);
-        $coreTerms = get_metadata('post', $this->sourceId, LivePreview::TERMS_META, true);
-        $selection = $acfTerms[$taxonomy] ?? $coreTerms[$taxonomy] ?? null;
+        $selection = $this->termAssignments[$field['taxonomy']] ?? null;
         if (!is_array($selection)) {
             // Native Load Terms reads the saved assignments, ordering by the preview field's value.
             return $native($value, $this->previewPostId, $field);

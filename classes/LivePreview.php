@@ -320,6 +320,14 @@ final class LivePreview
         return $fields;
     }
 
+    /** Read assignments only from the authorized live source, never from saved history. */
+    public static function liveTermAssignments(int $sourceId): array
+    {
+        $core = get_post_meta($sourceId, self::TERMS_META, true);
+        // Match ACF's Load Terms and native Save Terms: replace each submitted taxonomy, including clears.
+        return array_replace(is_array($core) ? $core : [], Acf::previewTermAssignments($sourceId));
+    }
+
     /** Native REST dates, plus an empty form value for Gutenberg's null/immediate selection. */
     public function validateDate($value): bool|WP_Error
     {
