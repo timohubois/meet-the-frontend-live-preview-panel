@@ -118,7 +118,9 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 * Keep the live preview running in the original tab when another tab can’t safely take over. An out-of-date Block Editor tab can reload and switch only when it has no unsaved changes.
 * Open saved Classic Editor drafts in the panel without creating a revision. Wait for ACF fields to finish loading and preserve the current post context when checking for changes.
 * Follow reordered inline text and changes inside wrappers removed by frontend scripts. Keep the current scroll position when an overlay blocks the change, and speed up comparisons on large pages.
+* Show unsaved ACF taxonomy selections when **Save Terms** is enabled, including in Timber templates. Keep Timber preview selections isolated to the site being edited on multisite.
 * Keep the panel’s preferred size valid when the browser shrinks during a resize. Make panel messages clearer about switching tabs, edit locks, and the editor’s separate Preview action.
+* Breaking change for custom ACF Flexible Content integrations: replace `Mtflpp/previewRowRenderFilter` with `Mtflpp/acf/flexibleContent/getLayoutRenderHook`. The old hook is no longer called. Flynt’s built-in integration is unchanged. See the [integration guide](https://github.com/timohubois/meet-the-frontend-live-preview-panel/blob/1.4.4/docs/integrations.md#rendered-rows).
 
 = 1.4.3 =
 
