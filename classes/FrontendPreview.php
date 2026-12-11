@@ -17,6 +17,7 @@ final class FrontendPreview
     private string $previewToken = '';
     private bool $isolated = false;
     private bool $saved = false;
+    private array $termAssignments = [];
     private bool $sourceRequested = false;
     private bool $rowMarkersRequested = false;
     private bool $postsPage = false;
@@ -148,6 +149,7 @@ final class FrontendPreview
 
         $postId = $this->previewPostId;
         $sourceId = $this->source->ID;
+        $this->termAssignments = $this->saved ? [] : LivePreview::liveTermAssignments($sourceId);
         $this->acf->bindPreview($postId, $sourceId, $this->saved);
         $this->coreBlocks->bindPreview($postId, $sourceId, $this->saved);
         $this->timber->bindPreview($postId, $sourceId, $this->saved);
@@ -181,11 +183,10 @@ final class FrontendPreview
         if ($this->saved || !$this->source || !$this->isPreviewPost($postId) || is_wp_error($terms)) {
             return $terms;
         }
-        $selection = get_post_meta($this->source->ID, LivePreview::TERMS_META, true);
-        if (!is_array($selection) || !array_key_exists($taxonomy, $selection)) {
+        $ids = $this->termAssignments[$taxonomy] ?? null;
+        if (!is_array($ids)) {
             return $terms;
         }
-        $ids = $selection[$taxonomy];
         $saved = wp_get_object_terms($postId, $taxonomy, ['fields' => 'ids']);
         $selected = $ids;
         if (is_array($saved)) {

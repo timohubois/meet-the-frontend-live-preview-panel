@@ -440,15 +440,15 @@ final class Yoast
         if ((int) get_post_meta($this->source->ID, $key, true) !== (int) ($savedMeta[$key][0] ?? 0)) {
             return true;
         }
-        $selection = get_post_meta($this->source->ID, LivePreview::TERMS_META, true);
-        if (!is_array($selection) || !isset($selection[$taxonomy]) || !is_array($selection[$taxonomy])) {
+        $assignments = $this->saved ? [] : LivePreview::liveTermAssignments($this->source->ID);
+        $selected = $assignments[$taxonomy] ?? null;
+        if (!is_array($selected)) {
             return false;
         }
         $saved = wp_get_object_terms($this->previewPostId, $taxonomy, ['fields' => 'ids']);
         if (is_wp_error($saved)) {
             return false;
         }
-        $selected = $selection[$taxonomy];
         sort($selected);
         sort($saved);
         return $selected !== $saved;

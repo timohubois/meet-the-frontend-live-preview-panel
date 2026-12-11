@@ -2,6 +2,7 @@
 
 /** Run with `wp eval-file tests/timber-terms.php` on a disposable single-site installation. */
 
+use MeetTheFrontendLivePreviewPanel\Compatibility\Acf;
 use MeetTheFrontendLivePreviewPanel\Compatibility\Timber as TimberAdapter;
 use MeetTheFrontendLivePreviewPanel\Compatibility\TimberPost;
 use MeetTheFrontendLivePreviewPanel\FrontendPreview;
@@ -33,20 +34,37 @@ foreach ($previewHooks as $hook) {
     $hooks[$hook] = isset($GLOBALS['wp_filter'][$hook]) ? clone $GLOBALS['wp_filter'][$hook] : null;
 }
 $adapter = new TimberAdapter();
-$live = new LivePreview();
+$acf = new Acf();
+$live = new LivePreview(acf: $acf);
 $frontend = new FrontendPreview(
     dirname(__DIR__) . '/meet-the-frontend-live-preview-panel.php',
     $live,
+    acf: $acf,
     timber: $adapter
 );
 $posts = $terms = [];
 $user = 0;
 register_taxonomy('mtflpp_timber_topic', 'post', ['public' => true, 'show_in_rest' => true]);
 register_taxonomy('mtflpp_timber_hidden', 'post', ['public' => true, 'show_in_rest' => false]);
-$bind = static function (int $id, array|stdClass $selection) use ($live, $frontend, $check): void {
+$bind = static function (
+    int $id,
+    array|stdClass|null $selection = null,
+    array $fields = []
+) use (
+    $live,
+    $frontend,
+    $acf,
+    $check
+): void {
+    // Preparing a preview is a separate request from rendering the last one.
+    $acf->unbindPreview();
     $request = new WP_REST_Request('POST', '/meet-the-frontend-live-preview-panel/v1/posts/' . $id . '/preview');
     $request->set_header('X-WP-Nonce', wp_create_nonce('wp_rest'));
-    $request->set_body_params(['base' => $live->fingerprint($id), 'terms' => wp_json_encode($selection)]);
+    $body = ['base' => $live->fingerprint($id)] + $fields;
+    if ($selection !== null) {
+        $body['terms'] = wp_json_encode($selection);
+    }
+    $request->set_body_params($body);
     $response = rest_do_request($request);
     $check($response->get_status() === 200, 'Could not prepare a Timber term preview.');
     parse_str(wp_parse_url($response->get_data()['url'], PHP_URL_QUERY), $query);
@@ -246,6 +264,96 @@ try {
     );
     $bind($postId, new stdClass());
     $check($post->category()->ID === $choices['category']['Saved'], 'Omitted selections must reseed saved terms.');
+    if (function_exists('acf_add_local_field_group')) {
+        // Match an untrusted editor form, not the WP-CLI save context.
+        add_filter('acf/is_trusted_save_context', '__return_false');
+        $taxonomy = 'mtflpp_timber_hidden';
+        $field = static fn (string $name, string $taxonomy, bool $useTerms): array => [
+            'key' => 'field_mtflpp_timber_' . $name, 'name' => $name, 'type' => 'taxonomy',
+            'field_type' => 'select', 'return_format' => 'id', 'taxonomy' => $taxonomy,
+            'allow_null' => 1, 'save_terms' => $useTerms, 'load_terms' => $useTerms,
+        ];
+        acf_add_local_field_group([
+            'key' => 'group_mtflpp_timber_terms', 'title' => 'Temporary taxonomy preview fields',
+            'location' => [[['param' => 'post_type', 'operator' => '==', 'value' => 'post']]],
+            'fields' => [[
+                'key' => 'field_mtflpp_timber_group', 'name' => 'mtflpp_timber_group', 'type' => 'group',
+                'sub_fields' => [
+                    $field('assigned', $taxonomy, true),
+                    $field('field_only', $taxonomy, false),
+                    $field('category', 'category', true),
+                ],
+            ]],
+        ]);
+        $acfInput = static fn (int|string $term): array => [
+            '_acf_nonce' => wp_create_nonce('post'),
+            'acf' => ['field_mtflpp_timber_group' => [
+                'field_mtflpp_timber_assigned' => (string) $term,
+                'field_mtflpp_timber_field_only' => (string) $choices[$taxonomy]['Saved'],
+                'field_mtflpp_timber_category' => (string) $choices['category']['Saved'],
+            ]],
+        ];
+        $nativeIds = static fn ($terms): array => array_map(
+            static fn (WP_Term $term): int => $term->term_id,
+            $terms ?: []
+        );
+        $assertAssignments = static function (
+            array $expected,
+            array $expectedCategory
+        ) use (
+            $postId,
+            $otherId,
+            $taxonomy,
+            $choices,
+            $ids,
+            $nativeIds,
+            $check
+        ): void {
+            $saved = [$choices[$taxonomy]['Saved']];
+            $check($nativeIds(get_the_terms($postId, $taxonomy)) === $expected, 'WordPress must use ACF assignments.');
+            $check(
+                $ids(\Timber\Timber::get_post($postId)->terms($taxonomy)) === $expected,
+                'Timber must use ACF assignments.'
+            );
+            $check(
+                $nativeIds(get_the_terms($postId, 'category')) === $expectedCategory,
+                'The effective assignments must also cover the overlapping editor selection.'
+            );
+            $check(
+                $nativeIds(get_the_terms($otherId, $taxonomy)) === $saved
+                && wp_get_object_terms($postId, $taxonomy, ['fields' => 'ids']) === $saved
+                && get_object_term_cache($postId, $taxonomy)[0]->term_id === $saved[0],
+                'Other posts, raw relationship queries and relationship caches must stay saved.'
+            );
+        };
+
+        // A non-REST taxonomy uses the Classic ACF path; a field without Save Terms stays field-local.
+        $edited = $choices[$taxonomy]['Edited'];
+        $bind($postId, null, $acfInput($edited));
+        $assertAssignments([$edited], $savedCategory);
+        $values = get_field('mtflpp_timber_group', $postId);
+        $check(
+            (int) $values['assigned'] === $edited && (int) $values['field_only'] === $choices[$taxonomy]['Saved'],
+            'ACF Load Terms and field-only values must retain their native meaning.'
+        );
+
+        // An ACF assignment takes precedence for its taxonomy; independent core selections still apply.
+        $bind($postId, $selection, $acfInput(''));
+        $assertAssignments([], $savedCategory);
+        $check(
+            $nativeIds(get_the_terms($postId, 'post_tag')) === $selection['post_tag'],
+            'ACF must not overwrite an unrelated core taxonomy selection.'
+        );
+
+        // Invalid IDs must not leak into a different taxonomy when Timber queries both at once.
+        $bind($postId, null, $acfInput($choices['category']['Edited']));
+        $combined = $queryTerms(\Timber\Timber::get_post($postId), ['taxonomy' => [$taxonomy, 'category']]);
+        $check($ids($combined) === $savedCategory, 'Ignore foreign term IDs even when their taxonomy is also queried.');
+
+        $bind($postId, $selection);
+        $assertAssignments([$choices[$taxonomy]['Saved']], $selection['category']);
+        $check($live->snapshotFingerprint($postId) === $base, 'ACF assignments must remain preview-only.');
+    }
     $historyId = _wp_put_post_revision($postId);
     $check(is_int($historyId), 'Could not create a history fixture.');
     update_metadata('post', $historyId, LivePreview::TERMS_META, $selection);
@@ -265,6 +373,8 @@ try {
     );
     WP_CLI::success('Timber/Twig categories, tags, query delegation, caches, custom classes and rebinding passed.');
 } finally {
+    remove_filter('acf/is_trusted_save_context', '__return_false');
+    $acf->unbindPreview();
     $adapter->unbindPreview();
     $_GET = $originalGet;
     remove_action('init', [$frontend, 'authorizePreview'], 20);

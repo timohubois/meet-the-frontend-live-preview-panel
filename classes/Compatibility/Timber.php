@@ -12,6 +12,7 @@ use WP_Term_Query;
 final class Timber
 {
     private int $previewPostId = 0;
+    private int $previewSiteId = 0;
     private ?WP_Post $source = null;
     private array $fields = [];
     private array $terms = [];
@@ -52,10 +53,10 @@ final class Timber
             return;
         }
         $this->previewPostId = $postId;
+        $this->previewSiteId = get_current_blog_id();
         $this->source = sanitize_post($source);
         $this->fields = $saved ? [] : LivePreview::livePostFields($sourceId);
-        $terms = $saved ? [] : get_post_meta($sourceId, LivePreview::TERMS_META, true);
-        $this->terms = is_array($terms) ? $terms : [];
+        $this->terms = $saved ? [] : LivePreview::liveTermAssignments($sourceId);
         // Timber 1 has the eager import_custom() API; Timber 2 uses import and class hooks instead.
         $isTimber1 = method_exists(\Timber\Post::class, 'import_custom');
         if (!$isTimber1) {
@@ -78,9 +79,15 @@ final class Timber
         $this->legacyEmptyQueries = null;
         remove_action('shutdown', [$this, 'unbindPreview'], PHP_INT_MAX);
         $this->previewPostId = 0;
+        $this->previewSiteId = 0;
         $this->source = null;
         $this->fields = [];
         $this->terms = [];
+    }
+
+    private function isPreviewPost(int $postId): bool
+    {
+        return $postId === $this->previewPostId && get_current_blog_id() === $this->previewSiteId;
     }
 
     private function bindTimber1PostReads(): void
@@ -124,7 +131,7 @@ final class Timber
 
     private function legacyMetaSourceId(mixed $postId): int
     {
-        return $this->source && is_numeric($postId) && (int) $postId === $this->previewPostId
+        return $this->source && is_numeric($postId) && $this->isPreviewPost((int) $postId)
             && $this->source->ID !== $this->previewPostId ? $this->source->ID : 0;
     }
 
@@ -172,7 +179,7 @@ final class Timber
 
     public function readPost(array $data, object $post): array
     {
-        if ($this->source && (int) $post->ID === $this->previewPostId) {
+        if ($this->source && $this->isPreviewPost((int) $post->ID)) {
             foreach (['post_title', 'post_content', 'post_excerpt'] as $field) {
                 $data[$field] = $this->source->$field;
             }
@@ -189,7 +196,7 @@ final class Timber
     /** Use Timber's public class hook without replacing theme-specific Post subclasses. */
     public function postClass(string $class, WP_Post $post): string
     {
-        if ($post->ID !== $this->previewPostId || !$this->terms || $class !== \Timber\Post::class) {
+        if (!$this->isPreviewPost($post->ID) || !$this->terms || $class !== \Timber\Post::class) {
             return $class;
         }
         require_once __DIR__ . '/TimberPost.php';
@@ -199,7 +206,7 @@ final class Timber
     /** Delegate the real terms() method; adapt only its own WP_Term_Query while it runs. */
     public function readTerms(object $post, callable $native)
     {
-        if (!$this->terms || (int) $post->ID !== $this->previewPostId) {
+        if (!$this->terms || !$this->isPreviewPost((int) $post->ID)) {
             return $native();
         }
         // Timber can issue one direct query per taxonomy when grouping. Queries triggered by
@@ -224,7 +231,8 @@ final class Timber
 
     private function isPreviewTermQuery(WP_Term_Query $query): bool
     {
-        return wp_parse_id_list($query->query_vars['object_ids'] ?? []) === [$this->previewPostId];
+        $ids = wp_parse_id_list($query->query_vars['object_ids'] ?? []);
+        return count($ids) === 1 && $this->isPreviewPost($ids[0]);
     }
 
     private function adaptTermQuery(WP_Term_Query $query, WeakMap $emptyQueries): void
