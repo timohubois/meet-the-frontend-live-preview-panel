@@ -35,16 +35,17 @@ won’t be followed.
 
 ## Rendered rows
 
-A theme or plugin that renders ACF Flexible Content rows can use
-`Mtflpp/previewRowRenderFilter` to help the panel follow a drag when ordinary
-change detection cannot identify the moved row. This only adds evidence for
-Classic Editor reorders; it does not add support for new kinds of unsaved data.
+A theme or plugin that renders ACF Flexible Content layouts can use
+`Mtflpp/acf/flexibleContent/getLayoutRenderHook` to help the panel follow a drag
+when ordinary change detection cannot identify the moved layout. This only adds
+evidence for Classic Editor reorders; it does not add support for new kinds of
+unsaved data.
 
 Flynt sites use the built-in adapter directly and do not call this filter. On
-other sites, the filter starts at `null` (no custom renderer). Your callback can
-declare a `?string` return type: return one theme or plugin hook name to opt in,
-or `null` to leave custom evidence off. Reuse a hook with the signature
-`($html, $row)` or add one where you render each row.
+other sites, return the name of the filter that receives the HTML for one rendered
+layout and its original formatted ACF row, or `null` to leave the integration off.
+Reuse a filter with the signature `($html, $row)` or add one where you render each
+layout.
 
 ### Example: a theme with an ACF sections field
 
@@ -53,10 +54,12 @@ Give it a layout named `text` with a Text subfield named `heading` and a Text Ar
 subfield named `body`. Add at least two rows with different headings on a page
 to try a reorder in the Classic Editor.
 
-In the theme's `functions.php`, register the hook name (not inside an admin-only hook):
+Register the callback in `functions.php` or a plugin loaded for the editor,
+REST requests, and the frontend preview. Do not register it only in an admin hook
+or a frontend template.
 
 ```php
-add_filter('Mtflpp/previewRowRenderFilter', static fn (): string => 'ExampleTheme/renderRow');
+add_filter('Mtflpp/acf/flexibleContent/getLayoutRenderHook', static fn (): string => 'ExampleTheme/layoutHtml');
 ```
 
 In `page.php`, render each row to a string before passing it through the theme's filter:
@@ -82,7 +85,7 @@ while (have_posts()) {
             esc_html(is_string($body) ? $body : '')
         );
 
-        $filteredHtml = apply_filters('ExampleTheme/renderRow', $html, $row);
+        $filteredHtml = apply_filters('ExampleTheme/layoutHtml', $html, $row);
         echo is_string($filteredHtml) ? $filteredHtml : $html;
     }
     echo '</main>';

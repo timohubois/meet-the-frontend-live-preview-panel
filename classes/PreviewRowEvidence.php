@@ -35,20 +35,20 @@ final class PreviewRowEvidence
         if ($this->builtInRowMarkerAdapter?->isAvailable()) {
             return $this->builtInRowMarkerAdapter;
         }
-        return $this->customRowRenderFilter();
+        return $this->resolveLayoutRenderHook();
     }
 
-    private function customRowRenderFilter(): ?string
+    private function resolveLayoutRenderHook(): ?string
     {
         /**
-         * Choose a filter that receives one ACF row's HTML and its formatted row array.
+         * Get the name of the filter that receives a rendered ACF Flexible Content layout and its formatted row.
          *
-         * @param string|null $filter Hook name, or null to disable renderer evidence.
+         * @param string|null $hookName Hook name, or null to disable renderer evidence.
          */
         // Mtflpp is the plugin's public hook prefix; Plugin Check does not infer slash-delimited prefixes.
         // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
-        $filter = apply_filters('Mtflpp/previewRowRenderFilter', null);
-        return is_string($filter) && $filter !== '' && trim($filter) === $filter ? $filter : null;
+        $hookName = apply_filters('Mtflpp/acf/flexibleContent/getLayoutRenderHook', null);
+        return is_string($hookName) && $hookName !== '' && trim($hookName) === $hookName ? $hookName : null;
     }
 
     public function clearSaveEvidence(): void
