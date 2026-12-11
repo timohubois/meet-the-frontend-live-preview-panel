@@ -116,7 +116,7 @@ jobs:
         run: npm run test:browser
 
   integration:
-    name: WordPress ${{ matrix.wordpress }} / ${{ matrix.scf && 'Secure Custom Fields' || format('Timber {0}', matrix.timber) }}
+    name: WordPress ${{ matrix.wordpress }} / ${{ matrix.scf && 'SCF + Timber 2' || format('Timber {0}', matrix.timber) }}
     needs: javascript
     runs-on: ubuntu-24.04
     strategy:
@@ -130,7 +130,7 @@ jobs:
             timber: '^1.24'
             scf: false
           - wordpress: 'latest'
-            timber: 'none'
+            timber: '^2.0'
             scf: true
     env:
       WORDPRESS_VERSION: ${{ matrix.wordpress }}
@@ -247,7 +247,7 @@ jobs:
       - name: Run Secure Custom Fields integration tests
         if: matrix.scf
         run: |
-          for fixture in tests/acf.php tests/acf-choices.php tests/term-acf.php tests/panel-config.php tests/row-evidence.php; do
+          for fixture in tests/acf.php tests/acf-choices.php tests/term-acf.php tests/panel-config.php tests/row-evidence.php tests/timber-terms.php; do
             echo "::group::$fixture"
             wp --path="$RUNNER_TEMP/site" eval-file "$GITHUB_WORKSPACE/$fixture"
             echo '::endgroup::'
