@@ -270,6 +270,9 @@ jobs:
         run: |
           wp core multisite-convert --path="$RUNNER_TEMP/site" --base=/
           wp plugin activate meet-the-frontend-live-preview-panel --network --path="$RUNNER_TEMP/site"
+          if [ "$TIMBER_CONSTRAINT" != 'none' ]; then
+            wp --path="$RUNNER_TEMP/site" --user=test eval-file "$GITHUB_WORKSPACE/tests/timber-multisite.php"
+          fi
           wp --path="$RUNNER_TEMP/site" eval-file "$GITHUB_WORKSPACE/tests/identifier-rename.php"
           wp --path="$RUNNER_TEMP/site" eval-file "$GITHUB_WORKSPACE/tests/uninstall.php"
 
