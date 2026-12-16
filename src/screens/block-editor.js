@@ -51,10 +51,26 @@ export function createBlockEditor(config) {
         return primary === undefined ? {} : { yoast_primary_terms: primary };
     }
 
-    function values() {
-        const state = editor();
+    function postMeta(state) {
+        const edits = state.getPostEdits().meta;
+        const saved = state.getCurrentPost()?.meta;
+        const changes = [], effective = [];
+        const isScalar = (value) => typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
+        for (const [key, { block }] of Object.entries(config.postMeta || {})) {
+            if (!block) continue;
+            const edited = edits && Object.hasOwn(edits, block) ? edits[block] : undefined;
+            const original = saved && Object.hasOwn(saved, block) ? saved[block] : undefined;
+            if (isScalar(edited) && edited !== original) changes.push([key, edited]);
+            const value = isScalar(edited) ? edited : original;
+            if (isScalar(value)) effective.push([key, value]);
+        }
+        return { changes, effective };
+    }
+
+    function values(state) {
         const author = state.getEditedPostAttribute('author');
         const date = state.getEditedPostAttribute('date');
+        const template = state.getEditedPostAttribute('template');
         const terms = {};
         for (const [taxonomy, attribute] of Object.entries(config.taxonomies || {})) {
             const ids = state.getEditedPostAttribute(attribute);
@@ -62,6 +78,7 @@ export function createBlockEditor(config) {
         }
         return {
             ...primaryTerms(state),
+            ...(typeof template === 'string' ? { template } : {}),
             ...(author ? { author } : {}),
             ...(date !== undefined ? { date } : {}),
             ...(Object.keys(terms).length ? { terms: JSON.stringify(terms) } : {}),
@@ -120,6 +137,8 @@ export function createBlockEditor(config) {
         // Track cheap raw values and immutable block references; serialize only when capturing a preview.
         const current = {
             ...primaryTerms(state),
+            template: state.getEditedPostAttribute('template'),
+            ...Object.fromEntries(postMeta(state).effective.map(([key, value]) => [`meta:${key}`, value])),
             post_title: state.getEditedPostAttribute('title') ?? '',
             excerpt: state.getEditedPostAttribute('excerpt') ?? '',
             content: state.getPostEdits().content ?? state.getCurrentPost().content,
@@ -269,7 +288,9 @@ export function createBlockEditor(config) {
 
     native.preparePreview = (followChanges = true) => {
         if (destroyed) throw new Error('This editor session has ended.');
-        const data = values();
+        const state = editor();
+        const data = values(state);
+        const meta = postMeta(state);
         const captured = inputs.run(() => acf?.capture());
         if (inputs.error) throw inputs.error;
         const body = captured?.size ? captured : null;
@@ -279,8 +300,13 @@ export function createBlockEditor(config) {
             const hints = submittedValues(body, Object.fromEntries(Object.entries(data).map(([key, value]) => [
                 key, { type: Object.hasOwn(types, key) ? types[key] : 'value', value },
             ])), document);
+            // Following the first edit and reverting both need the value in the saved frame.
+            for (const [key, value] of meta.effective) {
+                hints.set(`meta:${key}`, { type: typeof value === 'string' ? 'text' : 'value', value });
+            }
             comparisonValues = Object.fromEntries(acf ? markAcfPlainText(hints) : hints);
         }
+        if (meta.changes.length) data.post_meta = JSON.stringify(Object.fromEntries(meta.changes));
         data.base = config.base;
         let request;
         if (body === null) request = apiFetch({ url: config.endpoint, method: 'POST', data });

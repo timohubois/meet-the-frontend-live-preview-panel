@@ -1,10 +1,12 @@
-import { guardPreviewInputs, submittedValues } from './preview-inputs.js';
+import { classicPostInputs, guardPreviewInputs, submittedValues } from './preview-inputs.js';
 import { setupClassicEditorAcf } from '../compatibility/acf-editor.js';
 import { addRowMarkers, requestRowMarkers, resolveRowRegions } from '../preview/row-evidence.js';
 import { createLivePreview } from '../preview/live-preview.js';
 import { shouldOpenPreviewPanel } from '../panel/window.js';
 
 const slowEditorDelay = 2800;
+const coreFields = ['post_title', 'content', 'excerpt'];
+const richTextEvents = 'input change undo redo SetContent';
 
 // Classic fields and native form controls stay outside the shared preview lifecycle.
 export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupError) {
@@ -12,8 +14,14 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     if (!config || !form) return;
     let capturing = false;
     const inputs = guardPreviewInputs(config);
+    const postInputs = classicPostInputs(config);
+    const readPostDetails = () => postInputs.capture(new FormData(form), form);
+    const observePostDetails = form.elements && typeof MutationObserver === 'function';
+    const initialPostDetails = observePostDetails || postInputs.hasCustomFields ? readPostDetails() : undefined;
+    const initialMeta = initialPostDetails?.meta ?? {};
+    let lastPostDetails = JSON.stringify(initialPostDetails), postDetailsObserver;
     let acf;
-    const editors = new Set();
+    const editors = new Map();
     let destroyed = false;
     let savedDraft = config.savedDraftUrl ? { base: config.base, fields: undefined } : null;
     nativeEditor.title = document.getElementById('title')?.value ?? config.postTitle;
@@ -30,19 +38,30 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         } finally { capturing = false; }
         const data = new URLSearchParams();
         for (const [name, value] of values) {
-            if (typeof value === 'string' && ['post_title', 'content', 'excerpt'].includes(name)) data.append(name, value);
+            if (typeof value === 'string' && coreFields.includes(name)) data.append(name, value);
         }
+        const { details, meta } = postInputs.capture(values, form);
+        lastPostDetails = JSON.stringify({ details, meta });
+        for (const [name, value] of Object.entries(details)) data.set(name, value);
+        const edits = Object.entries(meta).filter(([key, value]) => !Object.hasOwn(initialMeta, key) || value !== initialMeta[key]);
+        if (edits.length) data.set('post_meta', JSON.stringify(Object.fromEntries(edits)));
         inputs.run(() => acf?.appendFormFields(data, values));
         if (inputs.error) throw inputs.error;
-        return data;
+        return { data, meta };
     }
-    function previewRequest(data, followChanges) {
+    function previewRequest({ data, meta }, followChanges) {
         if (!followChanges) {
             data.set('base', config.base);
             return { data };
         }
-        const coreValues = Object.fromEntries([...data].filter(([key]) => ['post_title', 'content', 'excerpt'].includes(key))
+        const coreValues = Object.fromEntries([...data].filter(([key]) => coreFields.includes(key))
             .map(([key, value]) => [key, { type: key === 'post_title' ? 'text' : 'html', value }]));
+        for (const [key, value] of Object.entries(meta)) {
+            const field = form.elements?.namedItem?.(config.postMeta[key].field);
+            let type = 'value';
+            if (config.postMeta[key].type === 'string') type = field?.classList?.contains('wp-editor-area') ? 'html' : 'text';
+            coreValues[`meta:${key}`] = { type, value };
+        }
         let hints = submittedValues(data, coreValues, form);
         try { hints = acf?.comparisonValues(hints, data) ?? hints; }
         catch { /* Optional hints do not prevent a valid preview. */ }
@@ -69,11 +88,11 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     }
     nativeEditor.preparePreview = async (followChanges = true) => {
         const formData = captureForm();
-        if (matchesSavedDraft(formData)) {
+        if (matchesSavedDraft(formData.data)) {
             // Keep the loaded fields as evidence for following the first live edit.
             const { comparisonValues, rowSubmission } = previewRequest(formData, followChanges);
             return { url: config.savedDraftUrl, comparisonValues, rowSubmission,
-                stillMatches: () => matchesSavedDraft(captureForm()) };
+                stillMatches: () => matchesSavedDraft(captureForm().data) };
         }
         // Once the author has edits, use the normal live source and save coordination.
         savedDraft = null;
@@ -129,7 +148,7 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         const waiting = inputs.run(() => acf && !acf.ready);
         if (!waiting && !inputs.error && savedDraft && savedDraft.fields === undefined) {
             // Capture before the panel opens, after ACF initializes its conditional fields.
-            try { savedDraft.fields = captureForm().toString(); }
+            try { savedDraft.fields = captureForm().data.toString(); }
             catch { savedDraft = null; } // If we can't establish a clean baseline, use the normal live path.
         }
         const ready = !waiting && !inputs.error;
@@ -169,8 +188,11 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         nativePreviewError = inputs.error || error || acfError;
         preview?.resume(nativePreviewError);
     };
-    function onEditorChange(event) {
-        // WYSIWYG edits arrive in the editor iframe, outside the form's native input listener.
+    function onEditorChange(editor, event) {
+        // Visual-mode events come from the iframe, but not every TinyMCE field is a live input.
+        const field = editor.getElement();
+        if (!field || field.form !== form || !(coreFields.includes(field.name) || postInputs.customField(field.name)
+            || (acf && field.name.startsWith('acf[')))) return;
         if (!capturing && savedDraft && savedDraft.fields === undefined && event?.type?.toLowerCase() === 'input') {
             savedDraft = null;
         }
@@ -178,8 +200,9 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
     }
     function watchEditor(editor) {
         if (destroyed || !editor || editors.has(editor)) return;
-        editors.add(editor);
-        editor.on('input change undo redo SetContent', onEditorChange);
+        const listener = (event) => onEditorChange(editor, event);
+        editors.set(editor, listener);
+        editor.on(richTextEvents, listener);
     }
     if (window.tinymce) {
         window.tinymce.editors.forEach(watchEditor);
@@ -206,13 +229,15 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         try { acf?.destroy(); } catch { /* Continue releasing native editor listeners. */ }
         form.removeEventListener('input', onFieldChange);
         form.removeEventListener('change', onFieldChange, true);
+        form.removeEventListener('click', onPostDetailClick);
+        postDetailsObserver?.disconnect();
         form.removeEventListener('click', onSaveClick, true);
         form.removeEventListener('submit', onSaveSubmit, true);
         window.removeEventListener('pagehide', onPageHide);
         document.removeEventListener?.('click', onRestoreBackup, true);
         window.tinymce?.off('AddEditor', onEditorAdded);
         window.jQuery?.(document).off('tinymce-editor-init.mtflppClassicEditor', onEditorInitialized);
-        for (const editor of editors) editor.off('input change undo redo SetContent', onEditorChange);
+        for (const [editor, listener] of editors) editor.off(richTextEvents, listener);
         editors.clear();
         destroyNative?.();
     };
@@ -226,8 +251,20 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         changed();
     }
     if (savedDraft) document.addEventListener('click', onRestoreBackup, true);
+    function onPostDetailsChange(event) {
+        if (destroyed || capturing) return;
+        const details = JSON.stringify(readPostDetails());
+        if (details === lastPostDetails) return;
+        lastPostDetails = details;
+        if (savedDraft && savedDraft.fields === undefined) savedDraft = null;
+        changed(event);
+    }
+    function onPostDetailClick(event) {
+        // Cancel resets timestamp controls programmatically, without native change events.
+        if (event.target.closest?.('#timestampdiv :is(.cancel-timestamp, .save-timestamp)')) onPostDetailsChange();
+    }
     function onFieldChange(event) {
-        const core = ['post_title', 'content', 'excerpt'].includes(event.target.name);
+        const core = coreFields.includes(event.target.name);
         if (event.isTrusted && savedDraft && savedDraft.fields === undefined && (core || event.target.closest?.('.acf-field'))) {
             savedDraft = null;
         }
@@ -236,11 +273,22 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
             preview?.setTitle(nativeEditor.title);
         }
         if (core) changed(event);
+        else if (postInputs.watches(event.target.name)) onPostDetailsChange(event);
     }
     nativeEditor.onFieldChange = onFieldChange;
     form.addEventListener('input', onFieldChange);
     // Quicktags emits non-bubbling native change events after toolbar and media insertions.
     form.addEventListener('change', onFieldChange, true);
+    form.addEventListener('click', onPostDetailClick);
+    if (observePostDetails) {
+        // Core replaces the featured-image box and rebuilds tag/category lists without native input events.
+        postDetailsObserver = new MutationObserver((records) => {
+            const selector = '#postimagediv, .tagsdiv .tagchecklist, .categorydiv .categorychecklist';
+            if (records.some(({ target, addedNodes }) => target.closest?.(selector)
+                || [...addedNodes].some((node) => node.matches?.(selector)))) onPostDetailsChange();
+        });
+        postDetailsObserver.observe(form, { childList: true, subtree: true });
+    }
 
     let drainingNativeSave = false;
     function continueNativeSave(event, resume) {

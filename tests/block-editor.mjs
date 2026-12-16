@@ -87,7 +87,7 @@ function fixture({ ready = true, loaded = true, available = true, route = '/wp/v
                     acfFields.saved++;
                     acfFields.ready = !acfFields.waitAfterSave;
                 },
-                capture: () => acfFields.entries,
+                capture: () => new URLSearchParams(acfFields.entries),
                 destroy: () => { acfFields.destroyed = true; },
             };
         },
@@ -311,6 +311,48 @@ for (const options of [{ ready: false }, { loaded: false }]) {
         assert.equal(h.calls.resumes.length, 1);
     });
 }
+
+test('template and opted-in REST meta changes refresh in JSON and ACF multipart requests', async () => {
+    for (const acfEnabled of [false, true]) {
+        const h = fixture({ acfEnabled });
+        h.config.postMeta = { fixture_summary: { block: 'summary' }, fixture_flag: { block: 'flag' },
+            classic_only: { block: null } };
+        h.state.savedMeta = { summary: 'Saved', flag: true };
+        await h.emit();
+        const before = h.calls.changes;
+        h.state.meta = { ...h.state.savedMeta, ignored: 'Unrelated', classic_only: 'Unrelated' };
+        await h.emit();
+        assert.equal(h.calls.changes, before);
+        const field = (name) => {
+            const { data, body } = h.calls.requests.at(-1);
+            return (body ? body.get(name) : data[name]) ?? undefined;
+        };
+        const saved = await h.native.preparePreview();
+        assert.equal(saved.comparisonValues['meta:fixture_summary'].value, 'Saved');
+        assert.equal(saved.comparisonValues['meta:fixture_flag'].value, true);
+        assert.equal(saved.comparisonValues['meta:classic_only'], undefined);
+        assert.equal(field('post_meta'), undefined, 'Saved values are comparison evidence only.');
+        h.calls.contentReads = 0;
+        h.state.template = 'alternate.php';
+        h.state.meta = { ...h.state.meta, summary: '', flag: false };
+        await h.emit();
+        assert.equal(h.calls.changes, before + 1);
+        assert.equal(h.calls.contentReads, 0);
+        const preview = await h.native.preparePreview();
+        assert.equal(field('template'), 'alternate.php');
+        assert.deepEqual(JSON.parse(field('post_meta')), { fixture_summary: '', fixture_flag: false });
+        assert.equal(preview.comparisonValues['meta:fixture_summary'].value, '');
+        h.state.template = '';
+        h.state.meta = { ...h.state.savedMeta };
+        await h.emit();
+        assert.equal(h.calls.changes, before + 2);
+        const reverted = await h.native.preparePreview();
+        assert.equal(field('template'), '');
+        assert.equal(field('post_meta'), undefined);
+        assert.equal(reverted.comparisonValues['meta:fixture_summary'].value, 'Saved');
+        h.native.destroy();
+    }
+});
 
 test('unrelated notifications and metadata edits never serialize content or rewrite the caption', async () => {
     const h = fixture();

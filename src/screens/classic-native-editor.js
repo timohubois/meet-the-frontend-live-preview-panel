@@ -92,9 +92,7 @@ export function createNativeEditor(config, form) {
     });
     // Core's Text-mode link dialog emits jQuery-only changes; native events use the form listeners.
     window.jQuery(form).on('input.mtflpp change.mtflpp', (event) => {
-        if (!event.originalEvent && ['post_title', 'content', 'excerpt'].includes(event.target.name)) {
-            nativeEditor.onFieldChange?.(event);
-        }
+        if (!event.originalEvent) nativeEditor.onFieldChange?.(event);
     });
     const cancelSave = () => {
         if (nativeEditor.onSaveCancelled) nativeEditor.onSaveCancelled();

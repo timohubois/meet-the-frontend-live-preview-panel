@@ -17,7 +17,7 @@ export function previewInputImports(context, overrides = {}) {
         '@wordpress/data': { select }, './acf-fields.js': { initAcf },
     });
     return {
-        './preview-inputs.js': evaluate(inputsSource, '{ guardPreviewInputs, submittedValues }'),
+        './preview-inputs.js': evaluate(inputsSource, '{ classicPostInputs, guardPreviewInputs, submittedValues }'),
         '../compatibility/acf-editor.js': evaluate(acfSource, '{ setupClassicEditorAcf, setupBlockEditorAcf, markAcfPlainText }', {
             './acf-fields.js': { initAcf }, './acf-block-editor.js': { createBlockEditorAcf },
         }),
@@ -28,7 +28,7 @@ export function previewInputImports(context, overrides = {}) {
 
 export const browserPreviewInputImports = `(function(initAcf) {
     return {
-        './preview-inputs.js': new Function(${JSON.stringify(`${inputsSource}\nreturn { guardPreviewInputs, submittedValues };`)})(),
+        './preview-inputs.js': new Function(${JSON.stringify(`${inputsSource}\nreturn { classicPostInputs, guardPreviewInputs, submittedValues };`)})(),
         '../compatibility/acf-editor.js': new Function('imports', ${JSON.stringify(`${acfSource}\nreturn { setupClassicEditorAcf };`)})({
             './acf-fields.js': { initAcf }, './acf-block-editor.js': {},
         }),

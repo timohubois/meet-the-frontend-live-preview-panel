@@ -18,6 +18,7 @@ final class FrontendPreview
     private bool $isolated = false;
     private bool $saved = false;
     private array $termAssignments = [];
+    private array $customMeta = [];
     private bool $sourceRequested = false;
     private bool $rowMarkersRequested = false;
     private bool $postsPage = false;
@@ -150,6 +151,8 @@ final class FrontendPreview
         $postId = $this->previewPostId;
         $sourceId = $this->source->ID;
         $this->termAssignments = $this->saved ? [] : LivePreview::liveTermAssignments($sourceId);
+        $custom = $this->saved ? null : get_post_meta($sourceId, PostMeta::SNAPSHOT_KEY, true);
+        $this->customMeta = is_array($custom) ? $custom : [];
         $this->acf->bindPreview($postId, $sourceId, $this->saved);
         $this->coreBlocks->bindPreview($postId, $sourceId, $this->saved);
         $this->timber->bindPreview($postId, $sourceId, $this->saved);
@@ -161,13 +164,17 @@ final class FrontendPreview
         return $postId === $this->previewPostId && get_current_blog_id() === $this->previewSiteId;
     }
 
-    /** History uses revision-enabled keys; live reads overlay only the supported featured-image input. */
+    /** History uses revision-enabled keys; live reads use the authorized snapshot's supported values. */
     public function readRevisionMeta($value, int $postId, string $key, bool $single)
     {
         if ($value !== null || !$this->source || $postId === $this->source->ID || !$this->isPreviewPost($postId)) {
             return $value;
         }
-        $keys = $this->saved ? wp_post_revision_meta_keys(get_post_type($postId)) : ['_thumbnail_id'];
+        if (!$this->saved && isset($this->customMeta[$key]) && !is_protected_meta($key, 'post')) {
+            return [$this->customMeta[$key]];
+        }
+        $keys = $this->saved ? wp_post_revision_meta_keys(get_post_type($postId))
+            : ['_thumbnail_id', '_wp_page_template'];
         if (!in_array($key, $keys, true)) {
             return $value;
         }

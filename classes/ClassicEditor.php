@@ -75,6 +75,17 @@ final class ClassicEditor
         }
 
         $config = $this->panel->liveConfig($post, $this->preview);
+        $config['postMeta'] = PostMeta::editorFields($post);
+        // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- Match the native tag control's delimiter.
+        $config['tagDelimiter'] = _x(',', 'tag delimiter', 'default');
+        $config['classicTaxonomies'] = [];
+        foreach (get_object_taxonomies($post->post_type, 'objects') as $taxonomy) {
+            if (
+                LivePreview::supportsClassicTaxonomy($taxonomy) && current_user_can($taxonomy->cap->assign_terms)
+            ) {
+                $config['classicTaxonomies'][$taxonomy->name] = $taxonomy->hierarchical;
+            }
+        }
         // Render the saved draft without racing another editor page for its live revision.
         if ($post->post_status === 'draft') {
             $config['savedDraftUrl'] = $this->frontend->savedPreviewUrl($post, $post->ID);

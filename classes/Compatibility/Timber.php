@@ -3,6 +3,7 @@
 namespace MeetTheFrontendLivePreviewPanel\Compatibility;
 
 use MeetTheFrontendLivePreviewPanel\LivePreview;
+use MeetTheFrontendLivePreviewPanel\PostMeta;
 use WeakMap;
 use WP_Post;
 use WP_Term;
@@ -113,6 +114,10 @@ final class Timber
             static fn ($key): bool => !str_starts_with((string) $key, '_mtflpp_'),
             ARRAY_FILTER_USE_KEY
         );
+        $custom = get_post_meta($sourceId, PostMeta::SNAPSHOT_KEY, true);
+        foreach (is_array($custom) ? $custom : [] as $key => $value) {
+            $meta[$key] = [$value];
+        }
         // Timber treats an empty array as a request to load the saved post's metadata.
         return $meta ?: false;
     }
@@ -125,7 +130,8 @@ final class Timber
         }
         // A missing imported property can fall through to Timber's single-field read on the parent.
         // Compare the bulk snapshots so virtual per-key metadata and later formatting filters stay native.
-        return !array_key_exists($key, get_post_meta($sourceId))
+        $custom = get_post_meta($sourceId, PostMeta::SNAPSHOT_KEY, true);
+        return !array_key_exists($key, get_post_meta($sourceId)) && !(is_array($custom) && isset($custom[$key]))
             && array_key_exists($key, get_post_meta($this->previewPostId)) ? false : $value;
     }
 

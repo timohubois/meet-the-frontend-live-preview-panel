@@ -52,10 +52,60 @@ test('submission hints preserve core field types supplied by the screen owner', 
 });
 
 
+test('Classic native controls distinguish missing boxes, clearing, and unchanged or invalid dates', () => {
+    const { classicPostInputs } = previewInputImports({})['./preview-inputs.js'];
+    const inputs = classicPostInputs({
+        tagDelimiter: '；', classicTaxonomies: { category: true, post_tag: false, topic: true },
+        postMeta: { summary: { field: 'summary_box' }, flag: { field: 'flag_box' }, block_only: { field: null } },
+    });
+    const capture = (entries) => JSON.parse(JSON.stringify(inputs.capture(entries)));
+    const details = (entries) => capture(entries).details;
+    assert.deepEqual(capture([]), { details: {}, meta: {} });
+    const date = [['aa', '2024'], ['mm', '02'], ['jj', '29'], ['hh', '09'], ['mn', '06']];
+    const hidden = date.map(([key, value]) => [`hidden_${key}`, value]);
+    assert.deepEqual(details([...date, ...hidden]), {});
+    assert.deepEqual(details([...date.map(([key, value]) => [key, key === 'jj' ? '30' : value]), ...hidden]), {});
+    const selected = capture([
+        ...date, ...hidden.map(([key, value]) => [key, key === 'hidden_mn' ? '05' : value]), ['ss', '08'],
+        ['post_author_override', '7'], ['_thumbnail_id', '23'], ['page_template', 'alternate.php'],
+        ['post_category[]', '0'], ['post_category[]', '31'], ['post_category[]', '31'],
+        ['tax_input[post_tag]', ' First；Second；First '], ['tax_input[topic][]', '0'],
+        ['summary_box', 'Draft text'], ['flag_box', '0'], ['flag_box', '1'], ['unrelated', 'third-party value'],
+    ]);
+    assert.deepEqual(selected, {
+        details: { author: 7, featured_media: 23, template: 'alternate.php', date: '2024-02-29T09:06:08',
+            classic_terms: '{"category":[31],"post_tag":["First","Second"],"topic":[]}' },
+        meta: { summary: 'Draft text' },
+    });
+    assert.deepEqual(capture([['_thumbnail_id', '-1'], ['page_template', 'default'], ['tax_input[post_tag]', ''],
+        ['summary_box', '']]), { details: { featured_media: 0, template: 'default', classic_terms: '{"post_tag":[]}' },
+        meta: { summary: '' } });
+    assert.deepEqual(capture([['summary_box', 'Line one\nLine two']]).meta, { summary: 'Line one\r\nLine two' });
+    assert.equal(inputs.watches('post_author_override'), true);
+    assert.equal(inputs.customField('summary_box'), true);
+    assert.equal(inputs.watches('unrelated'), false);
+});
+
+test('Classic omits blank numeric controls but accepts zero and empty text', () => {
+    const { classicPostInputs } = previewInputImports({})['./preview-inputs.js'];
+    const inputs = classicPostInputs({
+        postMeta: {
+            count: { field: 'count_box', type: 'integer' },
+            ratio: { field: 'ratio_box', type: 'number' },
+            summary: { field: 'summary_box', type: 'string' },
+        },
+    });
+    const capture = (entries) => JSON.parse(JSON.stringify(inputs.capture(entries)));
+    assert.deepEqual(capture([['count_box', ''], ['ratio_box', ''], ['post_author_override', '7']]),
+        { details: { author: 7 }, meta: {} });
+    assert.deepEqual(capture([['count_box', '0'], ['ratio_box', '0.5'], ['summary_box', '']]).meta,
+        { count: '0', ratio: '0.5', summary: '' });
+});
+
 const classicSource = await sourceForVm(new URL('../src/screens/classic-editor.js', import.meta.url));
 
 function classicFixture({ entries = [], controls = [], previewRowEvidence = false, response = {}, ready = true, acfEnabled = true,
-    browserAcf = true, opensByDefault = true, fields: overrides = {}, savedDraftUrl } = {}) {
+    browserAcf = true, opensByDefault = true, fields: overrides = {}, savedDraftUrl, postMeta } = {}) {
     const calls = [], requests = [], actions = new Map(), frames = new Map(), timers = new Map(), launcherEvents = new Map();
     const documentEvents = new Map();
     let destroyed = 0, acfDestroyed = 0, resolveRegions, nextFrame = 0, nextTimer = 0, now = 0;
@@ -66,11 +116,12 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
         removeEventListener(type, callback) { if (launcherEvents.get(type) === callback) launcherEvents.delete(type); },
     };
     const form = {
+        elements: { namedItem: (name) => controls.find((control) => control.name === name) },
         querySelectorAll: () => controls,
         addEventListener() {},
         removeEventListener() {},
     };
-    const config = { base: 'baseline', savedDraftUrl, acfEnabled, previewRowEvidence,
+    const config = { base: 'baseline', savedDraftUrl, acfEnabled, previewRowEvidence, postMeta,
         strings: { integrationFailed: 'Integration failed', acfUnavailable: 'ACF unavailable', updating: 'Updating preview…' } };
     const context = {
         URLSearchParams, document: { getElementById: (id) => id === 'post' ? form : null,
@@ -163,6 +214,44 @@ for (const reason of ['early input', 'restored browser backup', 'new saved basel
         } finally { h.native.destroy(); }
     });
 }
+
+test('Classic sends only edited custom values, and keeps loaded values in the comparison hints', async () => {
+    const checkbox = { name: 'flag_box', type: 'checkbox', checked: true, disabled: false,
+        matches: () => checkbox.disabled };
+    const entries = [['post_title', 'Saved title'], ['optional_box', ''], ['summary_box', 'Saved text'], ['flag_box', 'on']];
+    const h = classicFixture({ entries, controls: [checkbox], savedDraftUrl: '/saved-draft', postMeta: {
+        optional: { field: 'optional_box', type: 'string' },
+        summary: { field: 'summary_box', type: 'string' },
+        flag: { field: 'flag_box', type: 'boolean' },
+    } });
+    try {
+        const initial = await h.native.preparePreview();
+        assert.equal(initial.url, '/saved-draft');
+        assert.equal(initial.comparisonValues['meta:summary'].value, 'Saved text');
+        assert.equal(initial.comparisonValues['meta:flag'].value, true);
+        entries[0][1] = 'Edited title';
+        await h.native.preparePreview();
+        assert.equal(h.requests.at(-1).has('post_meta'), false, 'A title edit does not send untouched custom values.');
+        entries[2][1] = '';
+        entries.pop();
+        checkbox.checked = false;
+        const edited = await h.native.preparePreview();
+        assert.deepEqual(JSON.parse(h.requests.at(-1).get('post_meta')), { summary: '', flag: false });
+        assert.equal(edited.comparisonValues['meta:flag'].value, false);
+        assert.equal(edited.stillMatches(), true);
+        checkbox.disabled = true;
+        await h.native.preparePreview();
+        assert.deepEqual(JSON.parse(h.requests.at(-1).get('post_meta')), { summary: '' }, 'A disabled control is not a clear.');
+        checkbox.disabled = false;
+        checkbox.checked = true;
+        entries.push(['flag_box', 'on']);
+        entries[2][1] = 'Saved text';
+        const reverted = await h.native.preparePreview();
+        assert.equal(h.requests.at(-1).has('post_meta'), false, 'Reverting restores the saved fallback.');
+        assert.equal(reverted.comparisonValues['meta:summary'].value, 'Saved text');
+        assert.equal(edited.stillMatches(), false);
+    } finally { h.native.destroy(); }
+});
 
 test('Classic captures the native form once, preserving ACF entries and excluding template rows', async () => {
     const note = 'acf[field_note]', repeat = '_acf_fields[group][]';

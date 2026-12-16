@@ -37,6 +37,7 @@ final class BlockEditor
         }
         $config = $this->panel->liveConfig($post, $this->preview);
         $config['postType'] = $post->post_type;
+        $config['postMeta'] = PostMeta::editorFields($post);
         $config['postRoute'] = rest_get_route_for_post($post);
         $config['restRoot'] = rest_url();
         $config['postFormUrl'] = admin_url('post.php');

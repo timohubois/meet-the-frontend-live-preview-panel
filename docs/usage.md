@@ -110,21 +110,24 @@ Preview revisions stay out of the normal revision history and do not trigger the
 newer-autosave notice. They are reused on refresh and deleted when the parent post
 is updated or permanently deleted. Existing recovery autosaves are left untouched.
 
-Both post editors preview title, content, excerpt and supported post-local ACF fields.
-The Block Editor supplies serialized blocks in either visual or code mode and also
-previews author, publication date/time and taxonomy assignment changes, plus
-featured-image selection, replacement and removal. Publication dates update the
-preview, not the post's scheduling or publication state. Taxonomy support covers
-native term lists, Post Terms blocks and standard Timber `post.category`,
+Both post editors preview title, content, excerpt, author, publication date/time,
+taxonomy assignments, featured-image changes, existing post template selections,
+and supported post-local ACF fields. Supported values preview in Visual and Text
+or Code mode. Publication dates do not change the post's scheduling or publication
+state. The Classic Editor previews assignments to existing tags; a new tag will
+not appear until WordPress creates it on save. Classic taxonomies with custom
+save-time normalization show saved assignments. Taxonomy support covers native
+term lists, Post Terms blocks and standard Timber `post.category`,
 `post.categories()` and `post.terms()` reads. Direct relationship queries remain
 saved. ACF meta-box values use the same field-save
 integration as classic editing; ACF blocks keep their native content-save hooks,
 including blocks configured to store values in post metadata.
 With Yoast SEO, the Block Editor also previews native primary-term selections and
 the configured taxonomy breadcrumb trail without persisting unsaved SEO data.
-Other arbitrary non-ACF metadata, template selections and unsaved separate
-entities are not live inputs. Native ACF/legacy meta-box saving remains intact;
-saved values become the new baseline.
+Themes and plugins can [opt in registered custom post fields](integrations.md#custom-post-fields).
+Arbitrary metadata and edits to separate entities, including the contents of a
+template, are not live inputs. Native ACF and legacy meta-box saving remains
+intact; saved values become the new baseline.
 When the editor switches to an unsupported entity, the panel visibly pauses without
 a loading spinner and retains its last frame. Returning to the original post resumes
 live updates.
@@ -140,8 +143,11 @@ Conflict checks track saved post fields, term assignments, the featured image an
 the page template. The editor also checks the saved rows that ACF paginated repeater
 edits merge into, so an old row edit can't apply to a different row after an external
 change. A change limited to saved ACF rows leaves an already prepared frame readable.
-The panel does not detect concurrent changes to raw Custom Fields or arbitrary
-REST metadata. Those fields still save normally in WordPress. Metadata alone outside
+The panel also checks opted-in post metadata. If Classic's native Preview or
+autosave changes a saved custom field mapped to a Classic control, reload the
+editor to resume live preview against the new saved values. The native save
+is not blocked. The panel does not detect concurrent changes to other raw
+Custom Fields or REST metadata. Those fields still save normally in WordPress. Metadata alone outside
 the conflict check doesn't pause the panel: each new snapshot starts with current
 saved metadata and overlays supported unsaved edits.
 
