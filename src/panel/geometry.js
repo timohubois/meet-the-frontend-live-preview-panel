@@ -1,17 +1,20 @@
 // Preferred window geometry only. Viewport fitting is temporary and never rewrites saved dimensions.
-export function createPanelGeometry(saved, area, position = 'right') {
+export function createPanelGeometry(saved, area, position = 'right', classicSidebar = () => null) {
     const validLayout = saved && !Array.isArray(saved) && saved.bounds
         && ['x', 'y', 'width', 'height'].every((key) => Number.isFinite(saved.bounds[key]))
         && saved.bounds.width > 0 && saved.bounds.height > 0
-        && [null, 'left', 'center', 'right'].includes(saved.dock) && typeof saved.expanded === 'boolean'
+        && [null, 'left', 'center', 'right', 'drawer'].includes(saved.dock) && typeof saved.expanded === 'boolean'
         && (saved.anchor === undefined || ['left', 'center', 'right'].includes(saved.anchor));
     let expanded = validLayout ? saved.expanded : false;
     // 480 × 300 canvas plus the 44px header and 49px footer.
     const defaultSize = { width: 480, height: 393 };
+    // Match WordPress admin's two-column #postbox-container-1, not the open panel's minimum.
+    const collapsedWidth = 280;
     const bounds = validLayout ? { ...saved.bounds } : { x: 0, y: 0, ...defaultSize };
     let dock = validLayout ? saved.dock : position;
     // Keep the same collapse/resize corner when dragging away from a dock. Older layouts default to the right.
-    let anchor = dock || (validLayout && saved.anchor) || 'right';
+    let anchor = (dock !== 'drawer' && dock) || (validLayout && saved.anchor) || 'right';
+    let drawerHeight = validLayout && Number.isFinite(saved.drawerHeight) && saved.drawerHeight > 0 ? saved.drawerHeight : null;
     function anchorFactor() {
         if (anchor === 'left') return 0;
         if (anchor === 'center') return 0.5;
@@ -26,12 +29,11 @@ export function createPanelGeometry(saved, area, position = 'right') {
         return next;
     }
 
-    function dockedRect(rect) {
-        if (!dock) return rect;
-        const available = area();
-        if (dock === 'left') {
+    function dockedRect(rect, available, side = dock) {
+        if (!side) return rect;
+        if (side === 'left') {
             rect.x = available.left;
-        } else if (dock === 'center') {
+        } else if (side === 'center') {
             rect.x = available.left + (available.width - rect.width) / 2;
         } else {
             rect.x = available.right - rect.width;
@@ -40,28 +42,103 @@ export function createPanelGeometry(saved, area, position = 'right') {
         return rect;
     }
 
-    function compactRect() {
-        return dockedRect(fit({ ...bounds }));
+    // A settled preview needs space for the title, device controls and some content.
+    // While dragging, the handle can move continuously down to the header alone.
+    const minimumDrawer = 112;
+    function drawerSize(requested, available, minimum = minimumDrawer) {
+        const maximum = Math.min(available.height, Math.max(220, available.height - 140));
+        const height = Math.min(maximum, Math.max(minimum, requested));
+        // Like Gutenberg's Meta Boxes separator, report the usable range, not the browser height.
+        const percent = maximum > 32 ? Math.round((height - 32) * 100 / (maximum - 32)) : 0;
+        return { height, percent };
+    }
+
+    function compactRect(collapsed = false, side = dock) {
+        if (side === 'drawer') {
+            const available = area('drawer');
+            const initial = Math.max(220, Math.round(available.height * (available.drawerRatio ?? 0.5)));
+            const size = collapsed ? { height: 32, percent: 0 } : drawerSize(drawerHeight ?? initial, available);
+            return { x: available.left, y: available.bottom - size.height, width: available.width, ...size };
+        }
+        if (collapsed) return collapsedRect(side || anchor);
+        const available = area(!side, true);
+        return dockedRect(fit({ ...bounds }, available), available, side);
+    }
+
+    function collapsedRect(side, sidebar = classicSidebar()) {
+        const available = area(false, true);
+        const width = Math.min(sidebar?.width ?? collapsedWidth, available.width);
+        const rect = dockedRect({ width, height: 44 }, available, side);
+        if (sidebar && side !== 'center') {
+            const edge = sidebar.left < available.left + available.width / 2 ? 'left' : 'right';
+            if (side === edge) rect.x = Math.max(0, Math.min(sidebar.left, area(true).right - width));
+        }
+        return rect;
+    }
+
+    // Preview a drop without touching the preferred window until the gesture commits.
+    function collapsedDrop(x, y, ratio, dx, dy) {
+        const available = area(true);
+        const sidebar = classicSidebar();
+        const width = Math.min(sidebar?.width ?? collapsedWidth, available.width);
+        const bar = fit({ x: x - width * ratio, y: y - 22, width, height: 44 }, available, 1, 1);
+        // A compact bar already touches bottom. Require a downward pull rather than
+        // edge proximity, with less travel needed when grabbed near the bottom.
+        if (dock !== 'drawer' && dy > Math.abs(dx) && (dy >= 12 || y >= available.bottom - 2)) {
+            return { bar, side: 'drawer', target: compactRect(true, 'drawer') };
+        }
+        if (dy > -42) {
+            const side = bottomTarget(bar);
+            return { bar, side, target: collapsedRect(side, sidebar) };
+        }
+        const target = fit({ ...bounds }, available);
+        target.x = x - target.width * ratio;
+        // A short upward pull should visibly detach rather than sit flush like a docked window.
+        target.y = Math.min(y - 22, available.bottom - target.height - 16);
+        return { bar, side: null, target: fit(target, available) };
+    }
+
+    function detach(rect) {
+        dock = null;
+        expanded = false;
+        bounds.x = rect.x;
+        bounds.y = rect.y;
+    }
+
+    // Snap to the closest preset by panel position, regardless of where the header was grabbed.
+    function bottomTarget(rect) {
+        const available = area(false, true);
+        const travel = available.width - rect.width;
+        if (travel <= 0) return anchor;
+        const fraction = (rect.x - available.left) / travel;
+        if (fraction < 0.25) return 'left';
+        return fraction > 0.75 ? 'right' : 'center';
     }
 
     function launcherRect(size) {
         // Fit the visible launcher, not its hidden panel. Keep their preferred corner shared even
         // when opening the larger panel temporarily fits it away from that corner.
+        const available = area(!dock);
         return dockedRect(fit({
             ...size,
             x: bounds.x + (bounds.width - size.width) * anchorFactor(),
             y: bounds.y + bounds.height - size.height,
-        }, area(!dock), 1, 1));
+        }, available, 1, 1), available, dock && anchor);
     }
 
     function dockTo(side = 'right', resetSize = false) {
-        if (resetSize) Object.assign(bounds, defaultSize);
+        if (resetSize) {
+            Object.assign(bounds, defaultSize);
+            drawerHeight = null;
+        }
         expanded = false;
-        anchor = dock = side;
+        dock = side;
+        if (side !== 'drawer') anchor = side;
     }
 
     // Docked edges that cannot move must not advertise a resize cursor or eat pointer input.
     function usableEdge(edge) {
+        if (dock === 'drawer') return edge === 'n';
         return !dock || (!edge.includes('s') && !(dock === 'left' && edge.includes('w'))
             && !(dock === 'right' && edge.includes('e')));
     }
@@ -79,7 +156,7 @@ export function createPanelGeometry(saved, area, position = 'right') {
 
     // Physical edges are independent of text direction. Center anchoring grows symmetrically.
     function resizeBounds(start, edge, dx, dy) {
-        const available = area(!dock);
+        const available = area(!dock, true);
         const horizontal = edge.includes('e') || edge.includes('w');
         const vertical = edge.includes('n') || edge.includes('s');
         const factor = resizeFactor(edge);
@@ -104,12 +181,26 @@ export function createPanelGeometry(saved, area, position = 'right') {
         };
     }
 
-    function moveBounds(start, dx, dy, launcher = false) {
-        const rect = fit({ ...start, x: start.x + dx, y: start.y + dy }, area(true), launcher ? 1 : 320, launcher ? 1 : 220);
+    function moveBounds(start, dx, dy, launcher = false, pointer) {
+        const available = area(true);
+        const next = { ...start, x: start.x + dx, y: start.y + dy };
+        if (start.drawer && !launcher) {
+            next.width = bounds.width;
+            next.height = bounds.height;
+            next.x += (start.width - bounds.width) * start.grab;
+        }
+        const rect = fit(next, available, launcher ? 1 : 320, launcher ? 1 : 220);
         // Moving never turns temporary viewport fitting into a new preferred size.
         bounds.x = rect.x + (launcher ? (rect.width - bounds.width) * anchorFactor() : 0);
         bounds.y = rect.y + (launcher ? rect.height - bounds.height : 0);
         dock = null;
+        if (launcher || !pointer || available.bottom - rect.y - rect.height > 12) return null;
+        // Once the window hits bottom, keep the upper three quarters for compact
+        // docks. The last quarter and any overshoot onto Meta Boxes span the editor.
+        const { clientX: x, clientY: y } = pointer;
+        const drawer = area('drawer');
+        if (x >= drawer.left && x <= drawer.right && y >= drawer.bottom - rect.height / 4) return 'drawer';
+        return bottomTarget(rect);
     }
 
     return {
@@ -121,10 +212,31 @@ export function createPanelGeometry(saved, area, position = 'right') {
         get anchorFactor() { return anchorFactor(); },
         get dock() { return dock; },
         get expanded() { return expanded; },
-        get layout() { return { bounds: { ...bounds }, dock, anchor, expanded }; },
+        get layout() { return { bounds: { ...bounds }, dock, anchor, expanded, ...(drawerHeight && { drawerHeight }) }; },
         toggleExpanded() { expanded = !expanded; },
         dockTo,
-        resize(start, edge, dx, dy) { Object.assign(bounds, resizeBounds(start, edge, dx, dy)); },
+        collapsedDrop,
+        detach,
+        restore(layout) {
+            Object.assign(bounds, layout.bounds);
+            dock = layout.dock;
+            drawerHeight = layout.drawerHeight;
+        },
+        dragDrawer(start, dy) {
+            const available = area('drawer');
+            const { height, percent } = drawerSize(start.height - dy, available, 32);
+            // Keep the last open size when dragging all the way down, just like the chevron.
+            const collapse = height < minimumDrawer;
+            drawerHeight = collapse || !dy ? start.layout.drawerHeight : height;
+            return { height, top: available.bottom - height, collapse, percent };
+        },
+        resize(start, edge, dx, dy) {
+            if (dock === 'drawer') {
+                if (edge === 'n' && dy) drawerHeight = drawerSize(start.height - dy, area('drawer')).height;
+                return;
+            }
+            Object.assign(bounds, resizeBounds(start, edge, dx, dy));
+        },
         move: moveBounds,
     };
 }

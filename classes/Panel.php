@@ -184,6 +184,10 @@ final class Panel
             'move' => __('Move preview: drag or use arrow keys', 'meet-the-frontend-live-preview-panel'),
             'moved' => __('Preview moved', 'meet-the-frontend-live-preview-panel'),
             'resize' => __('Resize preview', 'meet-the-frontend-live-preview-panel'),
+            'resizeDrawerHelp' => __(
+                'Use the up and down arrow keys to resize. Hold Shift for larger steps. Enter collapses or reopens.',
+                'meet-the-frontend-live-preview-panel'
+            ),
             'retry' => __('Try again', 'meet-the-frontend-live-preview-panel'),
             'actions' => __('Preview options', 'meet-the-frontend-live-preview-panel'),
             'refresh' => __('Update preview', 'meet-the-frontend-live-preview-panel'),
@@ -200,11 +204,24 @@ final class Panel
             'bottomLeft' => __('Bottom left', 'meet-the-frontend-live-preview-panel'),
             'bottomCenter' => __('Bottom center', 'meet-the-frontend-live-preview-panel'),
             'bottomRight' => __('Bottom right', 'meet-the-frontend-live-preview-panel'),
+            'bottomDrawer' => __('Bottom drawer', 'meet-the-frontend-live-preview-panel'),
+            'moveCollapsed' => __(
+                'Drag or use the arrow keys: left or right to dock, up to float, down for the bottom drawer.',
+                'meet-the-frontend-live-preview-panel'
+            ),
+            'moveDrawer' => __(
+                'Drag or use the left and right arrow keys to dock. Drag up or press the up arrow to float.',
+                'meet-the-frontend-live-preview-panel'
+            ),
             'preferences' => __('Settings', 'meet-the-frontend-live-preview-panel'),
             'rememberVisibility' => __('Remember open or closed', 'meet-the-frontend-live-preview-panel'),
             'rememberVisibilityHelp' => __('Turn off to always start open.', 'meet-the-frontend-live-preview-panel'),
             'rememberPosition' => __('Remember size and position', 'meet-the-frontend-live-preview-panel'),
             'rememberPositionHelp' => __('Same size and spot next time.', 'meet-the-frontend-live-preview-panel'),
+            'rememberSheetHelp' => __(
+                'Keep the sheet’s collapsed or expanded state.',
+                'meet-the-frontend-live-preview-panel'
+            ),
             'follow' => __('Scroll to my changes', 'meet-the-frontend-live-preview-panel'),
             'followHelp' => __('Show the part you changed.', 'meet-the-frontend-live-preview-panel'),
             'reset' => __('Reset preview window', 'meet-the-frontend-live-preview-panel'),
@@ -234,6 +251,8 @@ final class Panel
             'tablet' => __('Tablet', 'meet-the-frontend-live-preview-panel'),
             'mobile' => __('Phone', 'meet-the-frontend-live-preview-panel'),
             'expand' => __('Make preview bigger', 'meet-the-frontend-live-preview-panel'),
+            'collapseSheet' => __('Collapse live preview', 'meet-the-frontend-live-preview-panel'),
+            'showSheet' => __('Show live preview', 'meet-the-frontend-live-preview-panel'),
             'compact' => __('Make preview smaller', 'meet-the-frontend-live-preview-panel'),
             'exitFullscreen' => __('Leave full screen', 'meet-the-frontend-live-preview-panel'),
             'pipFailed' => __('Couldn’t open the preview in its own window.', 'meet-the-frontend-live-preview-panel'),

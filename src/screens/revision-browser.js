@@ -23,7 +23,6 @@ export function initRevisionPreview(config, model, backLink) {
         postTitle: label(selected),
         publicRedirect: config.publicRedirect,
         inlineLauncher: button,
-        canRememberVisibility: false,
         onOpen() { view.setVisible(true); refresh(); },
         onClose: close,
         onRefresh: refresh,

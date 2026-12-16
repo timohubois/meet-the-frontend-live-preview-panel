@@ -144,7 +144,6 @@ function fixture({
 test('the revision launcher uses a native text button next to the return link', () => {
     const h = fixture({ visible: false });
     assert.equal(h.options.inlineLauncher, h.button);
-    assert.equal(h.options.canRememberVisibility, false);
     assert.deepEqual(h.adjacent, [h.container]);
     assert.deepEqual([...h.classes], ['mtflpp-inline-launcher']);
     assert.equal(h.button.type, 'button');

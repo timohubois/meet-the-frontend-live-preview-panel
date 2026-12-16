@@ -15,7 +15,7 @@ function fixture(open = false, {
     layout, position, rememberPosition, preferences: savedPreferences, legacyPreferences: oldPreferences, labels = {},
     width = 1440, height = 1000, direction = 'ltr', lang = 'en-US', gutter = 20, scrollbar = 0, toolbarHeight = 32,
     nativeSaving = false, pip = false, pipApi, videoPip = false, stylesheets = [], publicRedirect, fetch, beforeViewportChange,
-    viewportMotion = false, inlineLauncher = false, nativeLauncher, canRememberVisibility, onGeometryBusy,
+    viewportMotion = false, sheet = false, inlineLauncher = false, nativeLauncher, onGeometryBusy,
 } = {}) {
     const nodes = new Map();
     const preferences = new Map(savedPreferences ?? [
@@ -96,11 +96,13 @@ function fixture(open = false, {
     launcher.title = 'Live preview'; // Native Button's action label.
     launcherContainer.offsetWidth = 160;
     launcherContainer.offsetHeight = 40;
+    const narrow = target({ matches: sheet });
     const window = target({
+        narrow, visualViewport: sheet ? target({ height, offsetTop: 0, scale: 1 }) : undefined,
         location: { origin: 'https://site.test' }, fetch,
         innerWidth: width, innerHeight: height, scrollX: 0, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
         getComputedStyle: () => ({ direction, cursor: 'ew-resize', getPropertyValue: () => '' }),
-        matchMedia: (query) => ({ matches: viewportMotion && query === '(prefers-reduced-motion: no-preference)', addEventListener() {}, removeEventListener() {} }),
+        matchMedia: (query) => query.startsWith('(max-width: 600px)') ? narrow : ({ matches: viewportMotion && query === '(prefers-reduced-motion: no-preference)', addEventListener() {}, removeEventListener() {} }),
         performance: { now: () => 0 },
         ResizeObserver: class { observe() {} disconnect() {} },
         wp: { data: {
@@ -148,7 +150,7 @@ function fixture(open = false, {
     const createPreviewPanel = vm.runInNewContext(`${source}\ncreatePreviewPanel`, { window, document, imports, URL });
     const lifecycle = [];
     const view = createPreviewPanel(strings, {
-        nativeSaving, publicRedirect, beforeViewportChange, nativeLauncher, canRememberVisibility, onGeometryBusy,
+        nativeSaving, publicRedirect, beforeViewportChange, nativeLauncher, onGeometryBusy,
         inlineLauncher: inlineLauncher ? launcher : undefined,
         beforeMove() { lifecycle.push('before move'); }, afterMove() { lifecycle.push('after move'); },
         onOpen() { lifecycle.push('open'); view.setVisible(true); },
@@ -218,20 +220,26 @@ test('temporarily hiding a popped-out preview returns it to the editor without c
     assert.deepEqual(h.writes, []);
 });
 
-test('Revisions starts closed regardless of remembered visibility and retains saved floating geometry', () => {
+test('Revisions starts open by default and shares editor visibility and layout preferences', () => {
+    const fresh = fixture(true, { inlineLauncher: true, preferences: [] });
+    assert.equal(fresh.view.visible, true);
+    assert.deepEqual(fresh.rect(), fixture(true).rect());
+    assert.deepEqual(fresh.writes, []);
     const saved = layout();
-    const h = fixture(true, { inlineLauncher: true, canRememberVisibility: false, layout: saved });
+    const h = fixture(false, { inlineLauncher: true, layout: saved });
     assert.equal(h.view.visible, false);
-    assert.equal(h.state.canRememberVisibility, false);
     h.launcher.fire('click', { detail: 1 });
     assert.deepEqual(h.rect(), fixture(true, { layout: saved }).rect());
     assert.equal(h.launcherContainer.hidden, false);
     h.launcher.fire('click', { detail: 1 });
-    assert.equal(h.focusCalls.at(-1), 'actions');
+    assert.deepEqual(h.focusCalls, []);
+    h.launcher.fire('click', { detail: 0 });
+    assert.deepEqual(h.focusCalls, ['actions']);
     h.actions.close();
     assert.deepEqual(h.lifecycle, ['open', 'close']);
     assert.equal(h.document.activeElement, h.launcher);
-    assert.deepEqual(h.writes, []);
+    assert.deepEqual(h.writes, [{ key: 'panelOpen', value: true }, { key: 'panelOpen', value: false }]);
+    assert.equal(fixture(true, { preferences: h.preferences }).view.visible, false);
 });
 
 test('a native menu opens and focuses the same floating panel without exposing a separate launcher', () => {
@@ -239,7 +247,6 @@ test('a native menu opens and focuses the same floating panel without exposing a
     const fallbackMedia = Object.assign(new EventTarget(), { matches: false });
     const h = fixture(false, { nativeLauncher: { fallbackMedia, focus: () => { launcherFocuses++; } } });
     assert.equal(h.launcherContainer.hidden, true);
-    assert.equal(h.state.canRememberVisibility, true);
     h.view.openFromLauncher();
     assert.deepEqual(h.rect(), fixture(true).rect());
     assert.equal(h.focusCalls.at(-1), 'actions');
@@ -525,6 +532,100 @@ const inside = (h) => {
     assert.ok(left + width <= h.window.innerWidth && top + height <= h.window.innerHeight);
 };
 
+test('the keyboard temporarily collapses the sheet without changing the saved desktop layout', () => {
+    const saved = layout();
+    const h = fixture(true, { width: 375, height: 812, sheet: true, layout: saved });
+    const { visualViewport, narrow } = h.window;
+    assert.equal(h.state.movable, false);
+    assert.equal(h.rect().height, 406);
+    h.actions.mode();
+    visualViewport.height = 466;
+    visualViewport.fire('resize');
+    assert.equal(h.state.collapsed, true);
+    assert.equal(h.view.visible, true);
+    assert.equal(h.preferences.get('sheetState'), 'expanded');
+    visualViewport.height = 812;
+    visualViewport.fire('resize');
+    assert.equal(h.state.collapsed, false);
+    assert.equal(h.state.mode, 'compact');
+    h.actions.sheet();
+    narrow.matches = false;
+    h.window.innerWidth = 1440;
+    narrow.fire('change');
+    assert.equal(h.state.movable, true);
+    assert.deepEqual(h.rect(), { left: 150, top: 180, width: 560, height: 420 });
+    assert.equal(h.preferences.get('layout'), saved);
+});
+
+test('switching layouts while typing restores the sheet after the keyboard closes on desktop', () => {
+    const h = fixture(true, { width: 375, height: 812, sheet: true });
+    const { narrow, visualViewport } = h.window;
+    h.actions.mode();
+    visualViewport.height = 466;
+    visualViewport.fire('resize');
+    assert.equal(h.state.collapsed, true);
+    narrow.matches = false;
+    narrow.fire('change');
+    assert.equal(h.state.collapsed, false);
+    visualViewport.height = 812;
+    visualViewport.fire('resize');
+    narrow.matches = true;
+    narrow.fire('change');
+    assert.equal(h.state.collapsed, false);
+    assert.equal(h.state.mode, 'compact');
+    assert.equal(h.preferences.get('sheetState'), 'expanded');
+    assert.equal(h.writes.length, 1, 'Only the manual expansion is saved.');
+});
+
+test('reopening reveals the current layout without discarding the other layout’s presentation', () => {
+    for (const sheet of [true, false]) {
+        for (const visible of [true, false]) {
+            const preferences = new Map([['panelOpen', visible], ['collapsed', true], ['sheetState', 'expanded']]);
+            const h = fixture(visible, { sheet, preferences });
+            if (visible) h.actions.close();
+            h.view.openFromLauncher();
+            assert.equal(h.state.collapsed, false);
+            h.window.narrow.matches = !sheet;
+            h.window.narrow.fire('change');
+            assert.equal(h.state.collapsed, sheet);
+            if (!sheet) assert.equal(h.state.mode, 'compact');
+            assert.equal(h.preferences.get(sheet ? 'collapsed' : 'sheetState'), sheet ? true : 'expanded');
+        }
+    }
+});
+
+test('manual collapse and expansion survive reload independently on desktop and touch', () => {
+    const desktop = fixture(true, { position: 'drawer' });
+    desktop.actions.sheet();
+    const mobile = fixture(true, { sheet: true, preferences: desktop.preferences });
+    assert.equal(mobile.state.collapsed, false);
+    mobile.actions.mode();
+    const restored = fixture(true, { preferences: mobile.preferences });
+    assert.equal(restored.state.collapsed, true);
+    assert.equal(restored.state.dock, 'drawer');
+    restored.actions.sheet();
+    assert.equal(fixture(true, { preferences: restored.preferences }).state.collapsed, false);
+    const touch = fixture(true, { sheet: true, preferences: restored.preferences });
+    assert.equal(touch.state.mode, 'compact');
+    touch.actions.sheet();
+    assert.equal(fixture(true, { sheet: true, preferences: touch.preferences }).state.collapsed, true);
+    touch.actions.rememberPosition();
+    assert.equal(fixture(true, { sheet: true, preferences: touch.preferences }).state.collapsed, false);
+});
+
+test('Revisions restores a collapsed editor preview and its inline launcher reopens it', () => {
+    for (const sheet of [false, true]) {
+        const editor = fixture(true, { sheet });
+        editor.actions.sheet();
+        const h = fixture(true, { sheet, inlineLauncher: true, preferences: editor.preferences });
+        assert.equal(h.view.visible, true);
+        assert.equal(h.state.collapsed, true);
+        h.launcher.fire('click', { detail: 1 });
+        assert.equal(h.state.collapsed, false);
+        assert.equal(fixture(true, { sheet, preferences: h.preferences }).state.collapsed, false);
+    }
+});
+
 test('compact geometry is restored without writing preferences on load', () => {
     const h = fixture(true, { layout: layout() });
     assert.deepEqual(h.rect(), { left: 150, top: 180, width: 560, height: 420 });
@@ -535,7 +636,7 @@ test('compact geometry is restored without writing preferences on load', () => {
 test('remembering size and position defaults to on with a 480×393 bottom-right panel', () => {
     const h = fixture(true);
     assert.equal(h.state.rememberPosition, true);
-    assert.deepEqual(h.rect(), { left: 940, top: 587, width: 480, height: 393 });
+    assert.deepEqual(h.rect(), { left: 940, top: 607, width: 480, height: 393 });
     assert.equal(h.actions.size, undefined, 'Named size presets are no longer actions.');
     assert.equal(h.state.dock, 'right');
     assert.equal(h.state.mode, 'expand');
@@ -554,7 +655,7 @@ test('the new default fits a small window temporarily without saving smaller dim
     h.window.innerWidth = 1440;
     h.window.innerHeight = 1000;
     h.window.fire('resize');
-    assert.deepEqual(h.rect(), { left: 940, top: 587, width: 480, height: 393 });
+    assert.deepEqual(h.rect(), { left: 940, top: 607, width: 480, height: 393 });
     assert.equal(h.state.fit, 'automatic');
     assert.equal(h.preferences.get('layout'), undefined);
     assert.equal(h.writes.length, 0);
@@ -589,7 +690,7 @@ for (const position of ['left', 'center', 'right']) {
         assert.equal(reopened.rect().width, 480);
         assert.deepEqual(reopened.rect(), {
             left: position === 'left' ? 20 : position === 'center' ? 260 : 500,
-            top: 387, width: 480, height: 393,
+            top: 407, width: 480, height: 393,
         });
         assert.equal(reopened.writes.length, 0);
     });
@@ -945,7 +1046,7 @@ for (const rememberPosition of [false, true]) {
         h.resizeTo(640, 440);
         h.actions.mode();
         h.actions.reset();
-        assert.deepEqual(h.rect(), { left: 940, top: 587, width: 480, height: 393 });
+        assert.deepEqual(h.rect(), { left: 940, top: 607, width: 480, height: 393 });
         assert.equal(h.state.rememberPosition, rememberPosition);
         assert.equal(h.preferences.get('position'), 'right');
         assert.equal(!!h.preferences.get('layout'), rememberPosition);
@@ -999,7 +1100,7 @@ for (const dock of ['left', 'center', 'right']) {
         h.window.fire('resize');
         assert.equal(h.writes.length, writes, 'automatic fitting must not overwrite user choices');
         assert.equal(h.rect().left, dock === 'left' ? 20 : dock === 'center' ? 260 : 500);
-        assert.equal(h.rect().top, 387);
+        assert.equal(h.rect().top, 407);
         inside(h);
         const reopened = fixture(true, { preferences: h.preferences, width: 1000, height: 800 });
         assert.equal(reopened.state.dock, dock);
@@ -1007,6 +1108,60 @@ for (const dock of ['left', 'center', 'right']) {
         assert.equal(reopened.writes.length, 0);
     });
 }
+
+test('drawer resizing and collapsed keyboard positioning preserve the preferred floating size', () => {
+    const h = fixture(true, { layout: layout() });
+    h.actions.dock('drawer');
+    const before = h.rect();
+    assert.equal(before.width, h.window.innerWidth);
+    assert.equal(before.top + before.height, h.window.innerHeight);
+    assert.equal(h.node('mtflpp-panel .mtflpp-edge-w').hidden, true);
+    assert.equal(h.node('mtflpp-panel .mtflpp-edge-n').hidden, false);
+    h.node('mtflpp-panel .mtflpp-resize').fire('keydown', { key: 'ArrowUp' });
+    assert.equal(h.rect().height, before.height + 20);
+    const reopened = fixture(true, { preferences: h.preferences });
+    assert.deepEqual(reopened.rect(), h.rect());
+    reopened.actions.sheet();
+    assert.equal(reopened.rect().width, h.window.innerWidth);
+    assert.equal(reopened.rect().height, 32);
+    const header = reopened.node('mtflpp-panel .mtflpp-header');
+    header.fire('keydown', { key: 'ArrowLeft' });
+    assert.equal(reopened.state.dock, 'left');
+    assert.equal(reopened.state.collapsed, true);
+    header.fire('keydown', { key: 'ArrowRight' });
+    assert.equal(reopened.state.dock, 'center');
+    header.fire('keydown', { key: 'ArrowDown' });
+    const restored = fixture(true, { preferences: reopened.preferences });
+    assert.equal(restored.state.dock, 'drawer');
+    assert.equal(restored.state.collapsed, true);
+    restored.actions.sheet();
+    assert.deepEqual(restored.rect(), h.rect());
+    header.fire('keydown', { key: 'ArrowUp' });
+    assert.equal(reopened.state.dock, null);
+    assert.equal(reopened.state.collapsed, false);
+    assert.equal(reopened.rect().width, 560);
+    assert.equal(reopened.rect().height, 420);
+    assert.equal(reopened.focusCalls.at(-1), 'move');
+    reopened.actions.dock('drawer');
+    assert.deepEqual(reopened.rect(), h.rect());
+});
+
+test('dragging along the bottom switches presets, but cancelling does not snap', () => {
+    const h = fixture(true);
+    const move = h.node('mtflpp-panel .mtflpp-move-control');
+    for (const [dx, target] of [[-460, 'center'], [-460, 'left'], [920, 'right']]) {
+        move.fire('pointerdown');
+        move.fire('pointermove', { clientX: 100 + dx });
+        move.fire('pointerup');
+        assert.equal(h.state.dock, target);
+        assert.equal(h.preferences.get('position'), target);
+    }
+    move.fire('pointerdown');
+    move.fire('pointermove', { clientX: -360 });
+    move.fire('pointercancel');
+    assert.equal(h.state.dock, 'right', 'Cancelling restores the original dock.');
+    assert.equal(h.panel.classList.contains('mtflpp-snap-target'), false);
+});
 
 test('keyboard moving becomes a remembered custom position, while resizing preserves docking', () => {
     const h = fixture(true);
@@ -1405,7 +1560,7 @@ for (const invalid of [
         const h = fixture(true, { layout: invalid });
         assert.equal(h.state.dock, 'right');
         assert.equal(h.state.mode, 'expand');
-        assert.deepEqual(h.rect(), { left: 940, top: 587, width: 480, height: 393 });
+        assert.deepEqual(h.rect(), { left: 940, top: 607, width: 480, height: 393 });
     });
 }
 
@@ -1440,12 +1595,48 @@ test('resizing after the viewport shrinks past the pinned corner preserves the p
 test('reset restores compact default size and bottom-right position', () => {
     const h = fixture(true, { layout: layout({ expanded: true }) });
     h.actions.reset();
-    assert.deepEqual(h.rect(), { left: 940, top: 587, width: 480, height: 393 });
+    assert.deepEqual(h.rect(), { left: 940, top: 607, width: 480, height: 393 });
     assert.equal(h.state.mode, 'expand');
     assert.equal(h.preferences.get('layout').dock, 'right');
 });
 
 for (const dock of ['left', 'center', 'right']) {
+    test(`${dock} dock collapses without closing and restores its size after dragging away and back`, () => {
+        const h = fixture(true);
+        h.actions.dock(dock);
+        h.resizeTo(560, 440);
+        const open = h.rect();
+        const saved = h.preferences.get('layout');
+        h.actions.sheet();
+        assert.equal(h.view.visible, true);
+        assert.equal(h.state.collapsed, true);
+        assert.equal(h.state.movable, false);
+        assert.equal(h.rect().top + h.rect().height, h.window.innerHeight);
+        assert.equal(h.rect().width, 280, 'Match the Classic Editor sidebar.');
+        assert.equal(h.rect().left, dock === 'left' ? 20 : dock === 'center' ? 580 : 1140);
+        assert.equal(h.preferences.get('layout'), saved);
+        h.actions.sheet();
+        assert.deepEqual(h.rect(), open);
+        const move = h.node('mtflpp-panel .mtflpp-move-control');
+        move.fire('pointerdown');
+        move.fire('pointermove', { clientY: 30 });
+        move.fire('pointerup');
+        assert.equal(h.state.dock, null);
+        assert.equal(h.state.docked, false);
+        move.fire('pointerdown');
+        move.fire('pointermove', { clientY: 165 });
+        assert.ok(h.panel.classList.contains('mtflpp-snap-target'));
+        move.fire('pointerup');
+        assert.equal(h.state.dock, dock);
+        assert.equal(h.state.docked, true);
+        assert.deepEqual(h.rect(), open);
+        assert.equal(h.preferences.get('layout').dock, dock);
+        h.actions.sheet();
+        h.actions.close();
+        h.view.openFromLauncher();
+        assert.equal(h.state.collapsed, false);
+    });
+
     test(`${dock} launcher shares the compact panel anchor after closing and moving away from its dock`, () => {
         const h = fixture(true);
         h.actions.dock(dock);
@@ -1453,7 +1644,7 @@ for (const dock of ['left', 'center', 'right']) {
         const factor = dock === 'left' ? 0 : dock === 'center' ? 0.5 : 1;
         const before = h.rect();
         assert.equal(parseFloat(h.launcherContainer.style.left), before.left + before.width * factor);
-        assert.equal(parseFloat(h.launcherContainer.style.top), before.top + before.height);
+        assert.equal(parseFloat(h.launcherContainer.style.top), before.top + before.height - 20);
         assert.equal(h.launcherContainer.style.transform, `translate(${-100 * factor}%, -100%)`);
         const dx = dock === 'left' ? 60 : -60;
         h.launcher.fire('pointerdown');
@@ -1461,7 +1652,7 @@ for (const dock of ['left', 'center', 'right']) {
         h.launcher.fire('pointerup');
         const moved = h.rect();
         assert.equal(moved.left, before.left + dx);
-        assert.equal(moved.top, before.top - 40);
+        assert.equal(moved.top, before.top - 20 - 40);
         assert.equal(h.state.dock, null);
         assert.equal(h.preferences.get('layout').anchor, dock);
         assert.deepEqual([moved.width, moved.height], [before.width, before.height]);
@@ -1727,7 +1918,7 @@ for (const direction of ['ltr', 'rtl']) for (const gutter of [12, 20, 28]) {
         assert.equal(parseFloat(h.launcherContainer.style.top), h.window.innerHeight - gutter);
         h.view.setVisible(true);
         assert.equal(h.rect().left + h.rect().width, width - gutter);
-        assert.equal(h.rect().top + h.rect().height, h.window.innerHeight - gutter);
+        assert.equal(h.rect().top + h.rect().height, h.window.innerHeight);
         h.actions.dock('left');
         assert.equal(h.rect().left, gutter);
         h.actions.mode();
@@ -1782,7 +1973,7 @@ for (const launcher of [false, true]) {
         control.fire('pointerdown');
         control.fire('pointermove', { clientX: 3000, clientY: 3000 });
         control.fire('pointerup');
-        assert.equal(launcher ? parseFloat(h.launcherContainer.style.left) : h.rect().left + h.rect().width, 1425);
+        assert.equal(launcher ? parseFloat(h.launcherContainer.style.left) : h.rect().left + h.rect().width, launcher ? 1425 : 1405);
         assert.equal(launcher ? parseFloat(h.launcherContainer.style.top) : h.rect().top + h.rect().height, 1000);
     });
 }

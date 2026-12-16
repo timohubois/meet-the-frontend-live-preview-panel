@@ -134,11 +134,11 @@ export function initLivePreview(config, nativeEditor, inlineLauncher, onStartupE
         if (error) preview.resume(error);
         else preview.start();
     }
-    function openWhileWaiting() {
+    function openWhileWaiting(event) {
         // Explicit opening can show the existing input-wait state before automatic startup.
         try {
             mountPreview();
-            preview.openFromLauncher();
+            preview.openFromLauncher(event.detail === 0);
         } catch (error) {
             onStartupError(error);
         }

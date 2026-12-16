@@ -23,7 +23,7 @@ function fixture({ random = Math.random } = {}) {
             return mount;
         },
     };
-    const callbacks = Object.fromEntries(['refresh', 'retry', 'dismissNotice', 'mode', 'close', 'popOut', 'fullscreen', 'dock', 'fit', 'zoom', 'reset', 'follow', 'rememberVisibility', 'rememberPosition', 'device']
+    const callbacks = Object.fromEntries(['refresh', 'retry', 'dismissNotice', 'mode', 'sheet', 'close', 'popOut', 'fullscreen', 'dock', 'fit', 'zoom', 'reset', 'follow', 'rememberVisibility', 'rememberPosition', 'device']
         .map((name) => [name, (...args) => calls.push({ name, args })]));
     const strings = panelStrings;
     const querySelector = (selector) => selector === '.mtflpp-controls' ? container : {
@@ -96,6 +96,62 @@ test('equal placeholder and notice content stay mounted while changed content is
     assert.equal(h.nodes('Notice').length, 0);
 });
 
+test('floating and docked windows keep the same compact header with Close in the menu', () => {
+    const h = fixture();
+    const toggle = () => h.nodes('Button').find(({ props }) => props['data-action'] === 'sheet');
+    h.controls.update({ ...h.state, dock: null, docked: false });
+    assert.equal(toggle().props.size, 'compact');
+    assert.equal(toggle().props.showTooltip, true);
+    assert.ok(h.nodes('MenuItem').some(({ props }) => props['data-action'] === 'close'));
+    assert.ok(!h.nodes('Button').some(({ props }) => props['data-action'] === 'close'));
+    h.controls.update({ ...h.state, docked: true });
+    assert.equal(toggle().props['aria-expanded'], true);
+    assert.equal(h.nodes('MenuItemsChoice').length, 1);
+    h.controls.update({ ...h.state, docked: true, collapsed: true, movable: false });
+    assert.equal(toggle().props['aria-expanded'], false);
+    assert.equal(h.nodes('DropdownMenu').length, 0);
+});
+
+test('desktop and touch drawers match the Meta Boxes chevron without reversing compact windows', () => {
+    const h = fixture();
+    for (const [drawer, sheet] of [[true, false], [true, true], [false, false]]) {
+        for (const collapsed of [false, true]) {
+            h.controls.update({ ...h.state, drawer, sheet, collapsed });
+            const { props } = h.nodes('Button').find(({ props }) => props['data-action'] === 'sheet');
+            const [openIcon, closedIcon] = drawer ? [icons.chevronUp, icons.chevron] : [icons.chevron, icons.chevronUp];
+            assert.equal(props.icon, collapsed ? closedIcon : openIcon);
+            assert.equal(props['aria-expanded'], !collapsed);
+            assert.equal(props.label, collapsed ? panelStrings.showSheet : panelStrings.collapseSheet);
+        }
+    }
+});
+
+test('sheet controls replace window positioning and retain an accessible toggle when collapsed', () => {
+    const h = fixture();
+    const sheet = { ...h.state, drawer: true, sheet: true, movable: false, collapsed: false };
+    const button = (action) => h.nodes('Button').find(({ props }) => props['data-action'] === action);
+    h.controls.update(sheet);
+    assert.equal(h.nodes('MenuItemsChoice').length, 0);
+    const remember = h.nodes('MenuItem').find(({ props }) => props['data-action'] === 'remember-position');
+    assert.equal(remember.props.info, panelStrings.rememberSheetHelp);
+    remember.props.onClick();
+    assert.equal(h.calls.at(-1).name, 'rememberPosition');
+    assert.equal(button('refresh'), undefined);
+    const refresh = () => h.nodes('MenuItem').find(({ props }) => props['data-action'] === 'refresh');
+    refresh().props.onClick();
+    assert.equal(h.calls.at(-1).name, 'refresh');
+    h.controls.update({ ...sheet, canRefresh: false, busy: true });
+    assert.equal(refresh().props.disabled, true);
+    assert.equal(button('sheet').props['aria-expanded'], true);
+    button('sheet').props.onClick();
+    assert.equal(h.calls.at(-1).name, 'sheet');
+    h.controls.update({ ...sheet, collapsed: true });
+    assert.equal(button('sheet').props['aria-expanded'], false);
+    assert.equal(button('close'), undefined);
+    assert.equal(button('mode'), undefined);
+    assert.equal(h.nodes('DropdownMenu').length, 0);
+});
+
 test('the PiP menu action delegates to the window owner', () => {
     const h = fixture();
     h.nodes('MenuItem').find(({ props }) => props['data-action'] === 'pip').props.onClick();
@@ -106,7 +162,7 @@ test('native layout choices delegate selection and hide outside in-page mode', (
     const h = fixture();
     const control = h.nodes('MenuItemsChoice')[0];
     assert.equal(control.props.value, 'center');
-    assert.deepEqual(Array.from(control.props.choices, ({ value }) => value), ['left', 'center', 'right']);
+    assert.deepEqual(Array.from(control.props.choices, ({ value }) => value), ['left', 'center', 'right', 'drawer']);
     control.props.onSelect('left');
     assert.deepEqual(h.calls.at(-1), { name: 'dock', args: ['left'] });
     assert.equal(h.nodes('MenuItemsChoice').length, 1, 'No named size choices remain.');
