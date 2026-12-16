@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { browserBundle, testInChromium, withChromiumInput, withChromiumPage } from './helpers/chromium.mjs';
 import { panelStrings } from './helpers/panel-strings.mjs';
 
@@ -22,8 +23,11 @@ async function withDrawer(t, shell, run, entry = 'block-editor') {
         <script src="${bundle}"></script>`;
     await withChromiumPage(html, ({ url, args }) => withChromiumInput(t, url, args, async ({ send, evaluate }) => {
         await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-        await evaluate(`(async () => {
-            if (document.readyState !== 'complete') await new Promise(resolve => addEventListener('load', resolve));
+        // Chromium can attach to the initial about:blank document, which is already complete.
+        const ready = 'typeof window.preview?.createPreviewPanel === "function"';
+        for (let i = 0; i < 500 && !(await evaluate(ready)); i++) await delay(10);
+        assert.equal(await evaluate(ready), true, 'The drawer fixture must load the preview bundle.');
+        await evaluate(`(() => {
             window.panel = document.getElementById('mtflpp-panel');
             window.updates = 0;
             window.view = preview.createPreviewPanel(${JSON.stringify(panelStrings)}, { postTitle: 'Draft', onRefresh: () => updates++ });
