@@ -127,7 +127,7 @@ jobs:
         scf: [false]
         include:
           - wordpress: '6.9'
-            timber: '^1.24'
+            timber: '1.24.2'
             scf: false
           - wordpress: 'latest'
             timber: '^2.0'
@@ -185,19 +185,21 @@ jobs:
         if: matrix.timber != 'none'
         run: |
           mkdir -p "$RUNNER_TEMP/timber"
-          if [ "$TIMBER_CONSTRAINT" = '^1.24' ]; then
+          if [ "$TIMBER_CONSTRAINT" = '1.24.2' ]; then
             # Legacy compatibility fixture only; no production or global Composer changes.
             composer init --working-dir="$RUNNER_TEMP/timber" --name=mtflpp/legacy-fixture --no-interaction
             composer config --working-dir="$RUNNER_TEMP/timber" allow-plugins.composer/installers false
             composer config --working-dir="$RUNNER_TEMP/timber" --json policy.advisories.ignore \
               '{"twig/twig":{"constraint":"^1.0 || ^2.0","reason":"Legacy Timber 1 compatibility fixture only; never shipped with the plugin."}}'
+            composer config --working-dir="$RUNNER_TEMP/timber" --json policy.advisories.ignore-id \
+              '{"PKSA-qswn-sz4p-p6yt":"Pinned Timber 1.24.2 in the disposable compatibility fixture; never shipped with the plugin."}'
           fi
           composer require --working-dir="$RUNNER_TEMP/timber" "timber/timber:$TIMBER_CONSTRAINT" --no-interaction --prefer-dist
           composer show --working-dir="$RUNNER_TEMP/timber" timber/timber
       - name: Report legacy dependency advisories
-        if: matrix.timber == '^1.24'
+        if: matrix.timber == '1.24.2'
         run: |
-          echo '::warning::Timber 1 requires vulnerable legacy Twig. The exception is confined to this disposable test job.'
+          echo '::warning::Known Timber 1 and legacy Twig advisories are allowed only in this disposable test job.'
           composer audit --working-dir="$RUNNER_TEMP/timber" --format=plain --abandoned=report
       - name: Download built assets
         uses: actions/download-artifact@v8
