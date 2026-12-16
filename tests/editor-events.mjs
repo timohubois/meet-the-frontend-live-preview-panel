@@ -25,12 +25,16 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
         const timers = new Map();
         const actions = new Map();
         const requests = [];
-        const editorEvents = new Map();
-        const editor = { on: (events, callback) => {
-            for (const event of events.split(' ')) editorEvents.set(event, callback);
-        }, off: (events, callback) => {
-            for (const event of events.split(' ')) if (editorEvents.get(event) === callback) editorEvents.delete(event);
-        } };
+        function makeEditor(field) {
+            const listeners = new Map();
+            return { listeners, getElement: () => field, on: (events, callback) => {
+                for (const event of events.split(' ')) listeners.set(event, callback);
+            }, off: (events, callback) => {
+                for (const event of events.split(' ')) if (listeners.get(event) === callback) listeners.delete(event);
+            } };
+        }
+        const editor = makeEditor(form.querySelector('[name="content"]'));
+        const editorEvents = editor.listeners;
         let addEditor;
         let options;
         let finishNative;
@@ -122,7 +126,7 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
         initPreview(config, nativeEditor);
         equal(reports.at(-1).state, 'loading');
         return {
-            form, titles, timers, actions, editorEvents, trigger, nativeEditor, jqueryCalls,
+            form, titles, timers, actions, editorEvents, makeEditor, trigger, nativeEditor, jqueryCalls,
             stale: () => reports.filter(({ state }) => state === 'stale').length,
             canRefresh: () => reports.at(-1).canRefresh,
             dispatch: (selector, type = 'input', bubbles = true) => form.querySelector(selector).dispatchEvent(new Event(type, { bubbles })),
@@ -292,6 +296,29 @@ async function browserTests(editorSource, initAcf, nativeSource, inputSource) {
         context.addEditor(editor);
         equal(registrations, 1);
     });
+    await check('TinyMCE only refreshes for fields included in the live preview', async (context) => {
+        const custom = document.createElement('textarea');
+        custom.name = 'cv_custom_subtitle';
+        custom.value = 'Custom subtitle';
+        context.form.append(custom);
+        const customEditor = context.makeEditor(custom);
+        context.addEditor(customEditor);
+        context.dispatch('[name="cv_custom_subtitle"]');
+        customEditor.listeners.get('input')?.({ type: 'input' });
+        equal(context.stale(), 0);
+
+        const acf = document.createElement('textarea');
+        acf.name = 'acf[field_body]';
+        acf.value = 'ACF body';
+        context.form.querySelector('.acf-field').append(acf);
+        const acfEditor = context.makeEditor(acf);
+        context.actions.get('wysiwyg_tinymce_init')(acfEditor);
+        acfEditor.listeners.get('input')?.({ type: 'input' });
+        equal(context.stale(), 1);
+        const body = await context.capture();
+        equal(body.get(acf.name), acf.value);
+        equal(body.has(custom.name), false);
+    }, { withAcf: true, withWordPress: true });
     await check('WordPress readiness attaches Visual-editor listeners when TinyMCE loads after the panel', (context) => {
         equal(window.tinymce, undefined);
         equal(context.editorEvents.size, 0);
@@ -518,6 +545,6 @@ testInChromium('native editor events and ACF compatibility boundaries', async (t
     await runChromiumTests(t, {
         head: `<script>window.quicktagsL10n = new Proxy({}, { get: (target, key) => key });</script>${wordpressScripts.join('')}`,
         script: `(${browserTests.toString()})(${JSON.stringify(editorSource)}, (await import(${JSON.stringify(acfUrl)})).initAcf, ${JSON.stringify(nativeSource)}, ${JSON.stringify(browserPreviewInputImports)})`,
-        count: process.env.WORDPRESS_ROOT ? 26 : 23,
+        count: process.env.WORDPRESS_ROOT ? 27 : 24,
     });
 });

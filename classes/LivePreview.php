@@ -9,6 +9,7 @@ use WP_Post;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
+use WP_Taxonomy;
 
 /** Own isolated live-preview revisions, integrity checks and native-save coordination. */
 final class LivePreview
@@ -18,7 +19,7 @@ final class LivePreview
     public const DATE_META = '_mtflpp_post_date';
     public const TERMS_META = '_mtflpp_terms';
 
-    private int $autosavePostId = 0;
+    private ?array $trackedAutosave = null;
 
     /** Native form globals and save hooks are shared across all instances. */
     private static bool $preparingPreview = false;
@@ -86,7 +87,10 @@ final class LivePreview
                 'date' => ['type' => ['string', 'null'], 'validate_callback' => [$this, 'validateDate']],
                 // JSON preserves empty selections through both JSON and native ACF form requests.
                 'terms' => ['type' => 'string'],
+                'classic_terms' => ['type' => 'string'],
                 'featured_media' => ['type' => 'integer', 'minimum' => 0],
+                'template' => ['type' => 'string'],
+                'post_meta' => ['type' => 'string'],
             ],
         ]);
     }
@@ -127,16 +131,22 @@ final class LivePreview
     /** Saved post inputs for editor merges and native-save coordination. */
     public function fingerprint(int $postId): string
     {
-        return $this->parentFingerprint($postId, includeAcf: true);
+        return $this->parentFingerprint($postId, includeEditorInputs: true);
     }
 
-    private function parentFingerprint(int $postId, bool $includeAcf = false): string
+    private function parentFingerprint(int $postId, bool $includeEditorInputs = false): string
     {
         $meta = get_post_meta($postId);
-        // Native Custom Fields and arbitrary REST registrations don't describe a shared set of editor inputs.
         $state = [$meta['_thumbnail_id'] ?? [], $meta['_wp_page_template'] ?? []];
-        // ACF field settings can differ on the frontend. Only editor requests merge saved rows.
-        if ($includeAcf) {
+        // The signed revision already contains the prepared values. Checking its URL must not
+        // depend on editor-only field registrations or ACF settings being loaded on the frontend.
+        if ($includeEditorInputs) {
+            $post = get_post($postId);
+            if ($post && ($custom = PostMeta::fields($post))) {
+                $registered = array_intersect_key($meta, $custom);
+                ksort($registered);
+                $state[] = $registered;
+            }
             $state[] = Acf::paginatedRowState($meta);
         }
         return $this->stateHash($postId, $state);
@@ -164,10 +174,22 @@ final class LivePreview
         return hash('sha256', (string) wp_json_encode([$fields, $meta, $terms]));
     }
 
+    /** Classic's loaded controls are only a valid comparison while their saved values stay unchanged. */
+    private function classicMetaState(int $postId): array
+    {
+        $post = get_post($postId);
+        $fields = $post
+            ? array_filter(PostMeta::editorFields($post), static fn (array $field): bool => $field['field'] !== null)
+            : [];
+        $state = $fields ? array_intersect_key(get_post_meta($postId), $fields) : [];
+        ksort($state);
+        return $state;
+    }
+
     /** Only the same editor's successful native autosave may advance its known saved state. */
     public function trackAutosave(array $response, array $data): array
     {
-        $this->autosavePostId = 0;
+        $this->trackedAutosave = null;
         $postId = isset($data['wp_autosave']['post_id']) && is_scalar($data['wp_autosave']['post_id'])
             ? absint($data['wp_autosave']['post_id']) : 0;
         if (
@@ -175,15 +197,21 @@ final class LivePreview
             && current_user_can('edit_post', $postId)
             && hash_equals($this->fingerprint($postId), $data['mtflpp_base'])
         ) {
-            $this->autosavePostId = $postId;
+            $this->trackedAutosave = ['id' => $postId, 'meta' => $this->classicMetaState($postId)];
         }
         return $response;
     }
 
     public function rebaseAutosave(array $response): array
     {
-        if ($this->autosavePostId && !empty($response['wp_autosave']['success'])) {
-            $response['mtflpp_base'] = $this->fingerprint($this->autosavePostId);
+        $tracked = $this->trackedAutosave;
+        $this->trackedAutosave = null;
+        // The native response cannot tell Classic how a save handler changed its custom values.
+        if (
+            $tracked && !empty($response['wp_autosave']['success'])
+            && $tracked['meta'] === $this->classicMetaState($tracked['id'])
+        ) {
+            $response['mtflpp_base'] = $this->fingerprint($tracked['id']);
         }
         return $response;
     }
@@ -275,10 +303,13 @@ final class LivePreview
             return;
         }
         $matches = hash_equals($this->fingerprint($postId), $base);
-        add_filter('wp_redirect', function ($location) use ($postId, $token, $base, $matches) {
+        $classicMeta = $matches && !$metaSave ? $this->classicMetaState($postId) : null;
+        add_filter('wp_redirect', function ($location) use ($postId, $token, $base, $matches, $classicMeta) {
             if ($location && !headers_sent()) {
-                // A short-lived, tab/request-specific receipt also works for redirects and non-HTML previews.
-                $receipt = $matches ? $base . '.' . $this->fingerprint($postId) : 'conflict';
+                // Keep Classic on its old baseline if a save changed values its loaded controls compare against.
+                // Gutenberg uses the native store, not those initially loaded controls.
+                $canRebase = $matches && ($classicMeta === null || $classicMeta === $this->classicMetaState($postId));
+                $receipt = $canRebase ? $base . '.' . $this->fingerprint($postId) : 'conflict';
                 setcookie('mtflpp_preview_' . $token, $receipt, [
                     'expires' => time() + MINUTE_IN_SECONDS,
                     'path' => ADMIN_COOKIE_PATH,
@@ -349,22 +380,38 @@ final class LivePreview
         return true;
     }
 
+    /** Only mirror known normalization, without invoking taxonomy-specific save callbacks. */
+    public static function supportsClassicTaxonomy(WP_Taxonomy $taxonomy): bool
+    {
+        $sanitize = $taxonomy->hierarchical
+            ? 'taxonomy_meta_box_sanitize_cb_checkboxes' : 'taxonomy_meta_box_sanitize_cb_input';
+        return $taxonomy->show_ui && $taxonomy->meta_box_cb !== false && $taxonomy->meta_box_sanitize_cb === $sanitize;
+    }
+
     /** Snapshot post-local assignments without writing term relationships or creating terms. */
-    private function previewTerms(WP_Post $post, ?string $value): array|WP_Error
+    private function previewTerms(WP_Post $post, ?string $value, ?string $classicValue): array|WP_Error
     {
         $input = $value === null ? new \stdClass() : json_decode($value);
-        if (!$input instanceof \stdClass) {
-            return new WP_Error(
-                'rest_invalid_param',
-                __('The preview can’t read your taxonomy selections.', 'meet-the-frontend-live-preview-panel'),
-                ['status' => 400]
-            );
+        $classic = $classicValue === null ? new \stdClass() : json_decode($classicValue);
+        $invalid = new WP_Error(
+            'rest_invalid_param',
+            __('The preview can’t read your taxonomy selections.', 'meet-the-frontend-live-preview-panel'),
+            ['status' => 400]
+        );
+        if (
+            !$input instanceof \stdClass || !$classic instanceof \stdClass
+            || array_intersect_key((array) $input, (array) $classic)
+        ) {
+            return $invalid;
         }
         $taxonomies = get_object_taxonomies($post->post_type, 'objects');
         $result = [];
-        foreach ((array) $input as $name => $ids) {
+        foreach ((array) $input + (array) $classic as $name => $ids) {
             $taxonomy = $taxonomies[$name] ?? null;
-            if (!$taxonomy || !$taxonomy->show_in_rest) {
+            $nativeBox = property_exists($classic, $name);
+            if (
+                !$taxonomy || ($nativeBox ? !self::supportsClassicTaxonomy($taxonomy) : !$taxonomy->show_in_rest)
+            ) {
                 return new WP_Error(
                     'rest_invalid_taxonomy',
                     __('Invalid taxonomy.', 'meet-the-frontend-live-preview-panel'),
@@ -372,17 +419,7 @@ final class LivePreview
                 );
             }
             if (!is_array($ids) || !array_is_list($ids)) {
-                return new WP_Error(
-                    'rest_invalid_param',
-                    __('The preview can’t read your taxonomy selections.', 'meet-the-frontend-live-preview-panel'),
-                    ['status' => 400]
-                );
-            }
-            $schema = ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1]];
-            $valid = rest_validate_value_from_schema($ids, $schema, 'terms.' . $name);
-            if (is_wp_error($valid)) {
-                $valid->add_data(['status' => 400]);
-                return $valid;
+                return $invalid;
             }
             if (!current_user_can($taxonomy->cap->assign_terms)) {
                 return new WP_Error(
@@ -391,7 +428,60 @@ final class LivePreview
                     ['status' => 403]
                 );
             }
-            $ids = rest_sanitize_value_from_schema($ids, $schema);
+            $cleared = !$ids;
+            $savedIds = null;
+            if ($nativeBox && !$taxonomy->hierarchical) {
+                foreach ($ids as $label) {
+                    if (!is_string($label) || $label === '') {
+                        return $invalid;
+                    }
+                }
+                // Classic's native input sanitizer resolves exact names before WordPress tries slugs.
+                // Leave unresolved labels out instead of calling the term-creation path.
+                $resolved = [];
+                foreach (taxonomy_meta_box_sanitize_cb_input($name, $ids) as $selection) {
+                    if (is_int($selection)) {
+                        $resolved[] = $selection;
+                    } elseif (is_array($term = term_exists($selection, $name))) {
+                        $resolved[] = (int) $term['term_id'];
+                    }
+                }
+                $ids = $resolved;
+            } else {
+                $schema = ['type' => 'array', 'items' => ['type' => 'integer', 'minimum' => 1]];
+                $valid = rest_validate_value_from_schema($ids, $schema, 'terms.' . $name);
+                if (is_wp_error($valid)) {
+                    $valid->add_data(['status' => 400]);
+                    return $valid;
+                }
+                $ids = rest_sanitize_value_from_schema($ids, $schema);
+            }
+            if ($nativeBox && $cleared) {
+                $default = 0;
+                // Use the same filter as wp_set_post_categories(), without changing relationships.
+                $defaultCategoryTypes = $name === 'category' && $post->post_type !== 'post'
+                    // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound
+                    ? (array) apply_filters('default_category_post_types', []) : [];
+                if (
+                    $name === 'category'
+                    && ($post->post_type === 'post' || in_array($post->post_type, $defaultCategoryTypes, true))
+                ) {
+                    $default = (int) get_option('default_category');
+                } elseif (!empty($taxonomy->default_term)) {
+                    // Native saves keep existing assignments for a taxonomy with a default term.
+                    $savedIds = wp_get_object_terms($post->ID, $name, ['fields' => 'ids']);
+                    if (is_wp_error($savedIds)) {
+                        continue;
+                    }
+                    $ids = $savedIds;
+                    if (!$ids) {
+                        $default = (int) get_option('default_term_' . $name);
+                    }
+                }
+                if ($default && term_exists($default, $name)) {
+                    $ids = [$default];
+                }
+            }
             foreach ($ids as $id) {
                 $term = get_term($id, $name);
                 if (!$term || is_wp_error($term)) {
@@ -402,6 +492,13 @@ final class LivePreview
                     );
                 }
                 if (!current_user_can('assign_term', $id)) {
+                    // Classic submits the whole box. A retained relationship is not a new assignment.
+                    if ($nativeBox) {
+                        $savedIds ??= wp_get_object_terms($post->ID, $name, ['fields' => 'ids']);
+                        if (is_array($savedIds) && in_array($id, $savedIds, true)) {
+                            continue;
+                        }
+                    }
                     return new WP_Error(
                         'rest_cannot_assign_term',
                         __('Sorry, you are not allowed to assign terms.', 'meet-the-frontend-live-preview-panel'),
@@ -538,6 +635,9 @@ final class LivePreview
             get_post_meta($revisionId, self::AUTHOR_META, true) !== (string) $fields['author']
             || get_post_meta($revisionId, self::DATE_META, true) !== $fields['dates']
             || get_post_meta($revisionId, self::TERMS_META, true) !== $fields['terms']
+            || get_post_meta($revisionId, PostMeta::SNAPSHOT_KEY, true) !== $fields['meta']
+            || ($fields['template'] !== null
+                && get_post_meta($revisionId, '_wp_page_template', true) !== $fields['template'])
         ) {
             return new WP_Error(
                 'mtflpp_preview_fields_not_saved',
@@ -620,7 +720,7 @@ final class LivePreview
         if (is_wp_error($dates)) {
             return $dates;
         }
-        $terms = $this->previewTerms($post, $input['terms'] ?? null);
+        $terms = $this->previewTerms($post, $input['terms'] ?? null, $input['classic_terms'] ?? null);
         if (is_wp_error($terms)) {
             return $terms;
         }
@@ -628,8 +728,12 @@ final class LivePreview
         if (is_wp_error($authorId)) {
             return $authorId;
         }
-        // Match the native featured-image contract, without calling parent-redirecting post-meta writers.
+        // Classic submits the saved ID even when the attachment is no longer available.
+        // Preserve the saved value in that case; validate only a new selection.
         $imageId = $input['featured_media'] ?? null;
+        if ($imageId && $imageId === (int) (get_post_meta($post->ID)['_thumbnail_id'][0] ?? 0)) {
+            $imageId = null;
+        }
         if (
             $imageId !== null && $imageId && (
                 !get_post($imageId) || get_post_type($imageId) !== 'attachment'
@@ -643,7 +747,26 @@ final class LivePreview
             );
         }
 
-        return ['author' => $authorId, 'dates' => $dates, 'terms' => $terms, 'image' => $imageId];
+        $template = $input['template'] ?? null;
+        if ($template === '' || $template === 'default') {
+            $template = 'default';
+        } elseif (
+            $template !== null && $template !== get_page_template_slug($post)
+            && !isset(wp_get_theme()->get_page_templates($post)[$template])
+        ) {
+            return new WP_Error(
+                'rest_invalid_param',
+                __('The selected template is not available for this post.', 'meet-the-frontend-live-preview-panel'),
+                ['status' => 400]
+            );
+        }
+        $meta = PostMeta::prepare($post, $input['post_meta'] ?? null);
+        if (is_wp_error($meta)) {
+            return $meta;
+        }
+
+        return ['author' => $authorId, 'dates' => $dates, 'terms' => $terms, 'image' => $imageId,
+            'template' => $template, 'meta' => $meta];
     }
 
     private function previewDates(WP_Post $post, array $input): array|WP_Error
@@ -788,6 +911,10 @@ final class LivePreview
         update_metadata('post', $revisionId, self::AUTHOR_META, $fields['author']);
         update_metadata('post', $revisionId, self::DATE_META, $fields['dates']);
         update_metadata('post', $revisionId, self::TERMS_META, $fields['terms']);
+        update_metadata('post', $revisionId, PostMeta::SNAPSHOT_KEY, wp_slash($fields['meta']));
+        if ($fields['template'] !== null) {
+            update_metadata('post', $revisionId, '_wp_page_template', wp_slash($fields['template']));
+        }
         $imageId = $fields['image'];
         if ($imageId === null) {
             return;
@@ -866,6 +993,7 @@ final class LivePreview
             self::AUTHOR_META => (string) $fields['author'],
             self::DATE_META => maybe_serialize($fields['dates']),
             self::TERMS_META => maybe_serialize($fields['terms']),
+            PostMeta::SNAPSHOT_KEY => maybe_serialize($fields['meta']),
         ];
         foreach (array_unique(array_merge(array_keys($source), array_keys($preview))) as $key) {
             if (

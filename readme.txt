@@ -34,11 +34,11 @@ Save new posts as drafts first. Live post previews work even when WordPress revi
 
 = Which changes can I preview? =
 
-Both post editors preview the title, content, excerpt and supported ACF fields. The Block Editor also previews author, publication date, categories, tags and featured image. Previewing a different date does not schedule or publish the post.
+Both post editors preview title, content, excerpt, author, publication date, taxonomy assignments, featured image, existing template selections and supported ACF fields. Previewing a different date does not schedule or publish the post.
 
 Term previews show unsaved changes to the name, description and supported ACF fields on the term archive. Slug, parent, post assignments and raw term metadata stay saved until you click Update.
 
-The panel does not support the Site Editor, template selections, other custom fields or unsaved shared content such as synced patterns. Related-post lists and archive queries still use saved content.
+Themes and plugins can opt in registered custom post fields. The panel does not support the Site Editor, edits to template contents or unsaved shared content such as synced patterns. Related-post lists and archive queries still use saved content.
 
 = Do I need ACF, Timber, Yoast SEO or Flynt? =
 

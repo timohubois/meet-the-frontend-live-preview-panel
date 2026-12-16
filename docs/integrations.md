@@ -3,6 +3,61 @@
 Most themes and plugins render in the panel without any integration. Unsaved
 changes appear when they use an input the panel [already supports](usage.md#data-and-limitations).
 
+## Custom post fields
+
+Use `Mtflpp/livePreviewPostMeta` to opt a registered post meta field into live
+preview. Return a map from meta keys to Classic form control names; use
+`null` if there is no Classic control. This does not register an editor
+control or save the field. Keep your existing editor and save code.
+
+For example, a subtitle rendered by your theme can use this registration:
+
+```php
+add_action('init', static function (): void {
+    register_post_meta('page', 'example_subtitle', [
+        'single' => true,
+        'type' => 'string',
+        'show_in_rest' => true,
+        'sanitize_callback' => 'sanitize_text_field',
+    ]);
+});
+
+add_filter('Mtflpp/livePreviewPostMeta', static function (array $fields): array {
+    $fields['example_subtitle'] = 'example_subtitle_input';
+    return $fields;
+});
+```
+
+Name your Classic text input or textarea `example_subtitle_input`, including
+the backing textarea if using `wp_editor()`. Use a unique, simple control name;
+repeated controls are not submitted. For a registered boolean, a single enabled
+checkbox supplies its checked state; other controls must submit an explicit
+boolean value such as `1` or `0`. Classic sends only values that differ from
+the initially loaded controls. In the Block Editor, edit
+`meta.example_subtitle` through the native post editor store, for example
+through a sidebar control. The post type needs REST and custom-fields support
+for native Block Editor meta editing. The panel does not capture arbitrary
+legacy meta-box controls embedded in the Block Editor.
+
+Render the field from the post's ordinary per-key metadata read:
+
+```php
+echo esc_html(get_post_meta(get_the_ID(), 'example_subtitle', true));
+```
+
+The opt-in accepts non-protected, single registered strings, integers, numbers
+and booleans. The panel checks the user's edit permission for each field,
+validates against its schema, and uses WordPress's registered sanitization.
+Missing values, including blank Classic numeric controls, use the saved value.
+Empty text does not delete a meta key. Direct database queries, bulk metadata
+reads, and arbitrary save hooks are not preview APIs.
+
+Register the filter unconditionally in your plugin or theme as shown above.
+For a given post, it must return the same mapping on the editor screen, in
+REST and Heartbeat requests, and during native saves and previews. These
+requests use the same fields to check whether the saved post has changed.
+Frontend rendering does not require the opt-in.
+
 ## Preview comparison exclusions
 
 Use `Mtflpp/previewComparisonExclusions` to tell the panel which parts of a page
