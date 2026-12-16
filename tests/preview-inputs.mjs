@@ -167,7 +167,7 @@ function classicFixture({ entries = [], controls = [], previewRowEvidence = fals
     vm.runInNewContext(`${classicSource}\ninitLivePreview`, context)(config, native, launcher, (error) => { throw error; });
     return { native, config, calls, requests, actions, launcher, resolveRegions, get destroyed() { return destroyed; },
         restoreBackup: () => documentEvents.get('click')?.({ target: { closest: () => true } }),
-        open: () => launcherEvents.get('click')?.(),
+        open: () => launcherEvents.get('click')?.({ detail: 1 }),
         paint() { for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(); },
         wait(ms) {
             now += ms;

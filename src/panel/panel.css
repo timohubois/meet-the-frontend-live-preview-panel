@@ -110,7 +110,7 @@
 .mtflpp-panel .mtflpp-move {
     cursor: grab;
 }
-.mtflpp-icon .components-spinner {
+.mtflpp-refresh-control .components-spinner {
     inline-size: 16px;
     block-size: 16px;
     margin: 0;
@@ -608,6 +608,37 @@
     left: auto;
     right: 12px;
 }
+/* Use the existing keyboard resize button as the drawer's pointer handle, too. */
+@container (inline-size >= 400px) {
+    .mtflpp-panel.mtflpp-drawer .mtflpp-resize-control {
+        inset: 0 0 auto;
+        margin-inline: auto;
+        inline-size: 64px;
+    }
+    .mtflpp-panel.mtflpp-drawer .mtflpp-resize {
+        display: block;
+        inline-size: 100%;
+        block-size: 32px;
+        border-radius: 0;
+        pointer-events: auto;
+        cursor: row-resize;
+        touch-action: none;
+    }
+    .mtflpp-drawer .mtflpp-resize:focus-visible,
+    .mtflpp-drawer .mtflpp-resize:focus-visible::after {
+        background: transparent;
+    }
+    .mtflpp-panel.mtflpp-drawer .mtflpp-resize-help {
+        max-inline-size: calc(100cqi - 48px);
+        left: 50%;
+        right: auto;
+        transform: translateX(-50%);
+    }
+    .mtflpp-drawer.mtflpp-collapsed .mtflpp-resize-help {
+        top: auto;
+        bottom: 100%;
+    }
+}
 /*! rtl:end:ignore */
 /* stylelint-enable property-disallowed-list */
 .mtflpp-resize:focus-visible:not(.mtflpp-help-dismissed) + .mtflpp-resize-help {
@@ -634,6 +665,200 @@
 .mtflpp-panel:fullscreen .mtflpp-header,
 .mtflpp-pip .mtflpp-header {
     cursor: default;
+}
+
+.mtflpp-panel:is(.mtflpp-docked, .mtflpp-sheet, .mtflpp-collapsed) {
+    box-shadow: none;
+}
+/* Leave the shared bottom edge to the editor's divider. */
+.mtflpp-panel:is(.mtflpp-docked, .mtflpp-sheet, .mtflpp-collapsed)::before {
+    content: "";
+    position: absolute;
+    inset: -1px -1px 0;
+    border: 1px solid var(--mtflpp-border);
+    border-block-end: 0;
+    border-radius: calc(var(--mtflpp-radius) + 1px) calc(var(--mtflpp-radius) + 1px) 0 0;
+    pointer-events: none;
+}
+:is(.mtflpp-docked, .mtflpp-sheet, .mtflpp-collapsed),
+:is(.mtflpp-docked, .mtflpp-sheet) .mtflpp-devicebar,
+:is(.mtflpp-docked, .mtflpp-sheet) .mtflpp-viewport {
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+}
+/* Reserve space on the editor surface, never on the editable blocks or the Meta Boxes pane. */
+.interface-interface-skeleton__content[style*="--mtflpp-drawer-height"] > :is(.editor-visual-editor, .editor-text-editor) {
+    margin-block-end: var(--mtflpp-drawer-height);
+}
+/* Match the Meta Boxes label and chevron insets without shrinking touch targets. */
+.mtflpp-panel.mtflpp-drawer {
+    container-type: inline-size;
+}
+.mtflpp-drawer .mtflpp-header {
+    padding-inline: calc(24px - var(--mtflpp-start-divider, 0px)) calc(8px - var(--mtflpp-end-divider, 0px));
+}
+.mtflpp-drawer:not(.mtflpp-sheet) .mtflpp-header {
+    block-size: 32px;
+    padding-block: 0;
+}
+.mtflpp-drawer.mtflpp-sheet .mtflpp-header {
+    padding-inline-end: calc(2px - var(--mtflpp-end-divider, 0px));
+}
+.mtflpp-drawer .mtflpp-titlebar {
+    flex: 0 1 auto;
+    padding-inline-start: 0;
+}
+.mtflpp-drawer .mtflpp-controls {
+    margin-inline-start: auto;
+}
+/* Match the Meta Boxes presenter: keep keyboard focus inside the header. */
+.mtflpp-drawer .mtflpp-controls .components-button:focus:not(:focus-visible) {
+    outline: none;
+    box-shadow: none;
+}
+.mtflpp-drawer .mtflpp-controls .components-button:focus-visible {
+    outline-offset: calc(-1 * var(--wpds-border-width-focus, var(--wp-admin-border-width-focus, 2px)));
+}
+/* Use the title inset so loading never shifts the label. */
+.mtflpp-drawer .mtflpp-refresh-control {
+    position: absolute;
+    inset-inline-start: 4px;
+}
+/* Keep the center clear for the grip without crowding the title or actions. */
+@container (inline-size >= 400px) {
+    /* Keep long revision titles clear of the centered grip. */
+    .mtflpp-drawer .mtflpp-titlebar {
+        box-sizing: border-box;
+        max-inline-size: calc(50cqi - 72px);
+    }
+}
+.mtflpp-drawer.mtflpp-collapsed .mtflpp-titlebar {
+    max-inline-size: calc(50cqi - 64px);
+}
+.mtflpp-drawer .mtflpp-header::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    inline-size: 64px;
+    block-size: 4px;
+    border-radius: 2px;
+    background: #ddd;
+    pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .mtflpp-drawer:not(.mtflpp-sheet) .mtflpp-header::after {
+        transition: inline-size 0.3s ease-out;
+    }
+}
+/* Clip the footer during resizing, but keep the divider 1px above the drawer. */
+.mtflpp-drawer.mtflpp-dragging:has(.mtflpp-edge-active) {
+    clip-path: inset(-1px 0 0);
+}
+.mtflpp-sheet .mtflpp-header:hover::after,
+.mtflpp-drawer:has(.mtflpp-resize:is(:hover, :focus-visible, .mtflpp-edge-active)) .mtflpp-header::after {
+    inline-size: 80px;
+    background: var(--mtflpp-accent);
+}
+@container (inline-size < 400px) {
+    .mtflpp-drawer:not(.mtflpp-sheet) .mtflpp-header::after {
+        display: none;
+    }
+    /* Leave 152px on either side for the three touch controls and a small gap. */
+    .mtflpp-sheet:not(.mtflpp-collapsed) .mtflpp-header::after {
+        max-inline-size: max(0px, 100cqi - 304px);
+    }
+    .mtflpp-sheet:not(.mtflpp-collapsed) .mtflpp-titlebar {
+        max-inline-size: 104px;
+    }
+}
+/* Keep Classic admin navigation and its flyouts above the drawer, including the mobile overlay. */
+body:not(.block-editor-page) .mtflpp-panel.mtflpp-drawer {
+    z-index: 9000;
+}
+body:has(#wpwrap.wp-responsive-open) .mtflpp-panel.mtflpp-drawer {
+    z-index: 90;
+}
+/* The full-width drawer shares the editor's side dividers, unlike a compact dock. */
+.mtflpp-panel.mtflpp-drawer,
+.mtflpp-drawer .mtflpp-header {
+    border-radius: 0;
+}
+.mtflpp-panel.mtflpp-drawer::before {
+    inset-inline: 0;
+    border-inline: 0;
+    border-radius: 0;
+}
+.mtflpp-snap-target {
+    opacity: 0.68;
+}
+.mtflpp-panel.mtflpp-sheet {
+    box-sizing: border-box;
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+.mtflpp-sheet .mtflpp-header {
+    block-size: 52px;
+    cursor: ns-resize;
+}
+.mtflpp-panel.mtflpp-sheet .mtflpp-header .components-button.mtflpp-icon {
+    inline-size: 44px;
+    block-size: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    margin-inline: 0;
+}
+/* Core colors expanded menu buttons as active; this is a window action, not an open menu. */
+.mtflpp-panel .components-button.mtflpp-collapse[aria-expanded="true"]:not(:hover, :focus-visible) {
+    color: var(--wp-components-color-foreground, var(--wpds-color-foreground-content-neutral, #1e1e1e));
+}
+.mtflpp-collapsed .mtflpp-move-control svg {
+    display: block;
+    inline-size: 24px;
+    block-size: 24px;
+}
+.mtflpp-drop-preview {
+    position: fixed;
+    pointer-events: none;
+    z-index: 99991;
+    box-sizing: border-box;
+    outline: 2px solid var(--wp-admin-theme-color, #3858e9);
+    outline-offset: -2px;
+    background: color-mix(in srgb, var(--wp-admin-theme-color, #3858e9) 14%, transparent);
+    text-align: center;
+    color: #fff;
+    font-weight: 600;
+    line-height: 28px;
+}
+.mtflpp-drop-preview[data-label]::before {
+    content: attr(data-label);
+    position: relative;
+    inset-block-start: min(8px, 50% - 14px);
+    display: inline-block;
+    padding-inline: 12px;
+    border-radius: var(--wpds-border-radius-md, 4px);
+    background: var(--wp-admin-theme-color, #3858e9);
+}
+.mtflpp-sheet .mtflpp-dimensions,
+.mtflpp-sheet .mtflpp-resize-control,
+.mtflpp-collapsed:not(.mtflpp-drawer) .mtflpp-resize-control,
+.mtflpp-collapsed .mtflpp-feedback,
+.mtflpp-collapsed .mtflpp-devicebar {
+    display: none;
+}
+/* Take the canvas out of the bar's layout without collapsing the iframe's fixed-size stage. */
+.mtflpp-collapsed .mtflpp-viewport {
+    position: absolute;
+    inset: 0 auto auto 0;
+    inline-size: 0;
+    block-size: 0;
+    visibility: hidden;
+}
+.mtflpp-collapsed .mtflpp-header {
+    border-block-end: 0;
+    cursor: grab;
+}
+.mtflpp-sheet.mtflpp-collapsed .mtflpp-header {
+    cursor: pointer;
 }
 
 /* Keep the floating surface and shadow separate from native secondary button states and focus. */

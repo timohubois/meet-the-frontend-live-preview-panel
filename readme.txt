@@ -3,7 +3,7 @@ Contributors: timohubois
 Tags: preview, live preview, block editor
 Requires at least: 6.9
 Tested up to: 7.2
-Stable tag: 1.4.4
+Stable tag: 1.5.0
 Requires PHP: 8.3
 License: GPLv3 or later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
@@ -17,6 +17,7 @@ Meet the Frontend – Live Preview Panel shows unsaved changes in a movable, res
 **Features**
 
 * Use **View → Show live preview** to open a movable, resizable preview in the Block Editor. In the classic editor, use **Live Preview Changes** in the Publish box. In the term editor, use **Live Preview Changes** above the Name field.
+* Float the preview, dock it along the bottom or use a full-width drawer. Collapse it without stopping live updates.
 * Inspect Desktop, Tablet and Phone viewports with rotation and zoom.
 * Follow detected content changes automatically, or keep your own scroll position.
 * See when the preview follows a same-site redirect or the saved public post URL redirects.
@@ -54,7 +55,7 @@ Yoast SEO support previews changes to post breadcrumbs when you edit primary-ter
 
 = Can I preview older revisions? =
 
-Yes, on the classic Revisions screen. If you’re in Visual Revisions in the Block Editor, choose **Open classic revisions screen** in the Settings sidebar first. Then click **Preview revision** next to **Go to editor**. The floating window follows the right-hand **To** selection without narrowing the diff, restoring the revision or changing your saved post.
+Yes, on the classic Revisions screen. If you’re in Visual Revisions in the Block Editor, choose **Open classic revisions screen** in the Settings sidebar first. The panel opens by default. If closed or collapsed, click **Preview revision** next to **Go to editor**. The panel follows the right-hand **To** selection without narrowing the diff, restoring the revision or changing your saved post.
 
 Historical content and supported stored fields use your current theme and settings. The post's author, publication date, categories and tags remain current. Not every field has a historical value. Some values remain current, while missing historical values may be empty. This is a content preview, not a snapshot of the whole site.
 
@@ -62,17 +63,17 @@ Historical content and supported stored fields use your current theme and settin
 
 No. Use WordPress's normal **Save**, **Update** or **Publish** controls. Native autosaves continue independently, and previewing does not replace WordPress's recovery autosave. Closing the panel does not discard your edits, but the preview is not a backup or recovery tool.
 
-Live updates pause during native saving or Preview, then resume. If the panel offers **Try again**, you can also use **Update preview** in the toolbar. If the panel asks you to reload, it means reloading the WordPress editor page to restart live preview. In the classic editor, reload the editor page before saving again if native Preview saved additions, removals or reordering in a paginated ACF repeater.
+Live updates pause during native saving or Preview, then resume. If the panel offers **Try again**, you can also use **Update preview** in the window toolbar or under **Preview options** in the drawer. If the panel asks you to reload, it means reloading the WordPress editor page to restart live preview. In the classic editor, reload the editor page before saving again if native Preview saved additions, removals or reordering in a paginated ACF repeater.
 
 = How do I adjust the preview? =
 
-Drag the floating window's titlebar to move it and its borders or corners to resize it. **Preview options** contains placement, reset and preference controls. Use the move grip or resize control with arrow keys, holding Shift for larger steps.
+Drag the floating window's titlebar to move it and its borders or corners to resize it. Dock the window at the bottom, or keep dragging the pointer to the editor’s bottom edge for a full-width drawer. Drag the drawer’s center handle to resize or collapse it and its title to detach it. **Preview options** contains placement, reset and preference controls. Use the move grip or resize control with arrow keys, holding Shift for larger steps.
 
 Choose Desktop, Tablet or Phone and use Zoom to fit the preview or inspect it more closely. Click the selected Tablet or Phone button again to rotate it. These are viewport presets, not device or touch emulation.
 
 **Scroll to my changes** follows detected changes where possible. Turn it off to retain manual positioning; it does not operate custom tabs, sliders or other interactive widgets.
 
-Panel preferences are remembered across posts and editors. In **Preview options**, you can turn off remembering the panel's size and position or, in the post and term editors, its open or closed state. Revisions always starts with the panel closed. Closing the floating panel stops live updates.
+Panel preferences are shared across editors and classic Revisions. In **Preview options**, you can turn off remembering the panel's size and position or its open or closed state. Collapse the preview with the chevron to keep updates running, or choose **Preview options → Close live preview** to stop them.
 
 Fullscreen and **Keep on top** appear only when supported. Keep on top uses Document Picture-in-Picture; your browser and desktop window manager control its availability and behavior. Neither mode reopens automatically or is required for the in-editor panel.
 
@@ -112,6 +113,14 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 8. Keep the preview in a separate Picture-in-Picture window where supported.
 
 == Changelog ==
+
+= 1.5.0 =
+
+* Dock the preview on the left, in the center or on the right, or use a resizable bottom drawer. Move it by dragging, with the keyboard or from Preview options. Collapse it without stopping live updates.
+* Use a swipeable drawer on phones and touch-only tablets. Desktop and touch layouts remember their own presentation. The drawer makes room for editing, including when the on-screen keyboard opens.
+* Keep the Block Editor toolbar, sidebars and Meta Boxes accessible. In the classic editor, term editor and classic Revisions, scroll to the final field or change above the drawer.
+* Classic Revisions now follows the same visibility and layout preferences as the editors. Preview the selected revision without restoring it.
+* Preview author, publication date, taxonomy and featured image changes in the classic editor, and existing template selections in both post editors. Themes and plugins can opt in registered custom post fields with `Mtflpp/livePreviewPostMeta`.
 
 = 1.4.4 =
 
@@ -174,7 +183,7 @@ Report issues or contribute on [GitHub](https://github.com/timohubois/meet-the-f
 = 1.3.0 =
 * Open the floating live preview from the Block Editor's View menu. On narrow screens, use the floating launcher.
 * Open live previews from the Classic Editor's Publish box and from term edit screens, without replacing WordPress's native controls.
-* Use Preview revision next to Go to editor to see the selected revision without restoring it. The revision panel starts closed and leaves the comparison at full width.
+* Use Preview revision next to Go to editor to see the selected revision without restoring it. The panel leaves the comparison at full width.
 
 = 1.2.3 =
 * Keep the part you edited in view when switching or rotating preview devices, and follow more visible changes, including whitespace edits.

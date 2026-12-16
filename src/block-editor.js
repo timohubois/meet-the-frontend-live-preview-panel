@@ -33,8 +33,8 @@ if (config) {
                     role: 'menuitem',
                     icon: null,
                     info: config.strings.showLivePreviewHelp,
-                    // Let WordPress close View and restore focus before moving it into the panel.
-                    onClick: () => window.requestAnimationFrame(() => preview.openFromLauncher()),
+                    // Let View close first. Only keyboard activation moves focus into the preview.
+                    onClick: ({ detail }) => window.requestAnimationFrame(() => preview.openFromLauncher(detail === 0)),
                 }, config.strings.showLivePreview),
             });
         }

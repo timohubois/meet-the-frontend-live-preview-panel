@@ -6,7 +6,7 @@ import { sourceForVm } from './helpers/modules.mjs';
 // component rendering and native pointer capture; drive the view's actual event handlers.
 function browserTests({ core, css, geometry, source }) {
     const results = [];
-    for (const direction of ['ltr', 'rtl']) for (const [width, height] of [[1440, 900], [800, 600], [600, 480], [390, 600], [320, 240]]) {
+    for (const direction of ['ltr', 'rtl']) for (const [width, height] of [[1440, 900], [800, 600], [600, 480], [390, 600], [375, 812], [320, 240]]) {
         const name = `${direction} ${width}×${height}: heading label, startup, native gutters, drag fitting and focus`;
         const frame = document.createElement('iframe');
         frame.style.cssText = `width:${width}px;height:${height}px;border:0;display:block`;
@@ -36,7 +36,7 @@ function browserTests({ core, css, geometry, source }) {
                         <div class="mtflpp-controls"><button data-action="actions">Actions</button></div></header>
                     <div class="mtflpp-feedback" hidden></div><div class="mtflpp-viewport"><div class="mtflpp-canvas" role="region" aria-label="Preview canvas" tabindex="-1"><div class="mtflpp-canvas-space"><div class="mtflpp-stage"></div></div></div><div class="mtflpp-empty"></div></div>
                     <footer class="mtflpp-devicebar"><span class="mtflpp-dimensions"></span></footer>
-                    <button class="mtflpp-resize"></button><span role="status"></span>
+                    <div class="mtflpp-resize-control"><button class="mtflpp-resize"></button></div><span class="mtflpp-sr-only" role="status"></span>
                 </section></body></html>`);
             doc.close();
             const win = doc.defaultView;
@@ -73,14 +73,15 @@ function browserTests({ core, css, geometry, source }) {
             });
             const launcher = doc.querySelector('#mtflpp-toggle button');
             const panel = doc.getElementById('mtflpp-panel');
+            const sheet = width <= 600;
             const caption = panel.querySelector('.mtflpp-caption');
             if (caption.tagName !== 'H2' || caption.tabIndex !== -1
                 || doc.getElementById(panel.getAttribute('aria-labelledby')) !== caption
-                || caption.textContent !== 'preview — Initial post title') {
+                || caption.textContent !== (sheet ? 'title' : 'preview — Initial post title')) {
                 throw new Error('Name the panel through its visible, non-interactive heading.');
             }
             view.setTitle('  Updated\n<title>  ');
-            if (caption.textContent !== 'preview — Updated <title>' || caption.childElementCount) {
+            if (caption.title !== 'preview — Updated <title>' || caption.textContent !== (sheet ? 'title' : caption.title) || caption.childElementCount) {
                 throw new Error('Keep the linked heading current and treat post titles as plain text.');
             }
             view.setTitle('');
@@ -101,8 +102,8 @@ function browserTests({ core, css, geometry, source }) {
             close(launcher.getBoundingClientRect().right, viewportRight - gutter, 'Launcher matches the editor outer gutter');
             close(launcher.getBoundingClientRect().bottom, height - gutter, 'Launcher bottom uses the same gutter');
             view.setVisible(true);
-            close(panel.getBoundingClientRect().right, viewportRight - gutter, 'Panel uses the same horizontal gutter');
-            close(panel.getBoundingClientRect().bottom, height - gutter, 'Panel uses the same bottom gutter');
+            close(panel.getBoundingClientRect().right, viewportRight - (sheet ? 0 : gutter), 'Panel right edge');
+            close(panel.getBoundingClientRect().bottom, height, 'Panel bottom edge');
             actions.close();
             const key = (control, name) => control.dispatchEvent(new win.KeyboardEvent('keydown', { key: name, shiftKey: true, cancelable: true }));
             for (let i = 0; i < 40; i++) { key(launcher, 'ArrowLeft'); key(launcher, 'ArrowUp'); }
@@ -123,8 +124,31 @@ function browserTests({ core, css, geometry, source }) {
             win.dispatchEvent(new win.Event('resize'));
             const long = launcher.getBoundingClientRect();
             if (long.left < viewportLeft - 1 || long.right > viewportRight + 1) throw new Error('Real translated launcher dimensions must fit independently.');
-            {
-                view.setVisible(true);
+            view.setVisible(true);
+            if (sheet) {
+                const header = panel.querySelector('header');
+                header.setPointerCapture = () => {};
+                const swipe = (x, y) => {
+                    header.dispatchEvent(new win.PointerEvent('pointerdown', { pointerId: 1 }));
+                    header.dispatchEvent(new win.PointerEvent('pointerup', { pointerId: 1, clientX: x, clientY: y }));
+                };
+                const bounds = preferences.get('layout');
+                const open = panel.getBoundingClientRect();
+                close(open.left, viewportLeft, 'Sheet fills the viewport');
+                close(open.height, Math.min(height - 46, Math.max(220, height / 2)), 'Sheet starts half open');
+                swipe(120, 10);
+                close(panel.getBoundingClientRect().height, open.height, 'Horizontal swipes do not move the sheet');
+                swipe(0, -80);
+                close(panel.getBoundingClientRect().top, 46, 'Expanded sheet clears the toolbar');
+                swipe(0, 80);
+                close(panel.getBoundingClientRect().height, 52, 'Only the header remains');
+                if (!view.visible || panel.hidden) throw new Error('Collapsing keeps the preview active.');
+                actions.sheet();
+                close(panel.getBoundingClientRect().height, open.height, 'Reopen with the header control');
+                actions.mode();
+                close(panel.getBoundingClientRect().top, 46, 'Expand with the mode control');
+                if (preferences.get('layout') !== bounds) throw new Error('Sheet controls changed floating geometry.');
+            } else {
                 // Control paint timing; native pointer capture is outside this layout regression.
                 const paints = [];
                 win.requestAnimationFrame = (callback) => paints.push(callback);
@@ -155,6 +179,11 @@ function browserTests({ core, css, geometry, source }) {
                     close(panel.getBoundingClientRect().top, start.top + 40, 'Releasing the drag does not jump vertically');
                 }
                 actions.reset();
+                actions.sheet();
+                close(panel.getBoundingClientRect().height, 44, 'The dock collapses to its header');
+                close(panel.getBoundingClientRect().bottom, height, 'The collapsed dock remains flush');
+                panel.querySelector('header').click();
+                close(panel.getBoundingClientRect().height, 393, 'Clicking the docked header restores the preview');
                 start = panel.getBoundingClientRect();
                 pointer('pointerdown', 0, 0);
                 pointer('pointermove', -50, -30); paint();
@@ -183,6 +212,6 @@ testInChromium('responsive panel and launcher geometry', async (t) => {
         sourceForVm(new URL('../src/panel/window.js', import.meta.url)),
     ]);
     await runChromiumTests(t, {
-        script: `(${browserTests.toString()})(${JSON.stringify({ core, css, geometry, source })})`, count: 10,
+        script: `(${browserTests.toString()})(${JSON.stringify({ core, css, geometry, source })})`, count: 12,
     });
 });

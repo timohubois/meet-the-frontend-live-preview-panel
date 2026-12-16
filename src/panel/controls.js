@@ -189,8 +189,8 @@ export function createPreviewControls(panel, strings, callbacks) {
 
     function actionsMenu() {
         const {
-            canPip, canFullscreen, inPage, inPip, dock,
-            canRememberVisibility, rememberVisibility, rememberPosition, followChanges,
+            canPip, canFullscreen, inPage, dock, drawer,
+            rememberVisibility, rememberPosition, followChanges,
         } = state;
         return h(DropdownMenu, {
             className: 'mtflpp-actions', label: strings.actions, icon: icons.more, open,
@@ -202,7 +202,10 @@ export function createPreviewControls(panel, strings, callbacks) {
             toggleProps: { className: 'mtflpp-icon', size: 'compact', 'data-action': 'actions' },
             popoverProps: { placement: 'bottom-end', offset: 6, shift: true, className: 'mtflpp-menu-popover' },
         }, () => h(Fragment, null,
-            (canPip || canFullscreen) && h(MenuGroup, { label: strings.display },
+            (drawer || canPip || canFullscreen) && h(MenuGroup, { label: strings.display },
+                drawer && h(MenuItem, {
+                    disabled: !state.canRefresh, onClick: command(callbacks.refresh), 'data-action': 'refresh',
+                }, strings.refresh),
                 canPip && h(MenuItem, {
                     label: strings.popOutHelp, description: strings.popOutHelp, showTooltip: true,
                     onClick: command(callbacks.popOut), 'data-action': 'pip', 'aria-label': strings.popOut,
@@ -211,12 +214,13 @@ export function createPreviewControls(panel, strings, callbacks) {
                     onClick: command(callbacks.fullscreen), 'data-action': 'fullscreen',
                 }, strings.fullscreen),
             ),
-            inPage && h(MenuGroup, { label: strings.position }, h(MenuItemsChoice, {
+            inPage && !state.sheet && h(MenuGroup, { label: strings.position }, h(MenuItemsChoice, {
                 value: dock,
                 choices: [
                     { value: 'left', label: strings.bottomLeft },
                     { value: 'center', label: strings.bottomCenter },
                     { value: 'right', label: strings.bottomRight },
+                    { value: 'drawer', label: strings.bottomDrawer },
                 ],
                 onSelect(side) {
                     closeMenu();
@@ -224,14 +228,14 @@ export function createPreviewControls(panel, strings, callbacks) {
                 },
             })),
             h(MenuGroup, { label: strings.preferences },
-                canRememberVisibility !== false && h(MenuItem, {
+                h(MenuItem, {
                     role: 'menuitemcheckbox', isSelected: rememberVisibility, icon: rememberVisibility ? icons.check : undefined,
                     info: strings.rememberVisibilityHelp,
                     onClick: command(callbacks.rememberVisibility), 'data-action': 'remember-visibility',
                 }, strings.rememberVisibility),
                 h(MenuItem, {
                     role: 'menuitemcheckbox', isSelected: rememberPosition, icon: rememberPosition ? icons.check : undefined,
-                    info: strings.rememberPositionHelp,
+                    info: state.sheet ? strings.rememberSheetHelp : strings.rememberPositionHelp,
                     onClick: command(callbacks.rememberPosition), 'data-action': 'remember-position',
                 }, strings.rememberPosition),
                 h(MenuItem, {
@@ -240,10 +244,10 @@ export function createPreviewControls(panel, strings, callbacks) {
                     onClick: command(callbacks.follow), 'data-action': 'follow',
                 }, strings.follow),
             ),
-            inPage && h(MenuGroup, null, h(MenuItem, {
+            inPage && !state.sheet && h(MenuGroup, null, h(MenuItem, {
                 info: strings.resetHelp, onClick: command(callbacks.reset), 'data-action': 'reset',
             }, strings.reset)),
-            inPip && h(MenuGroup, null, h(MenuItem, {
+            h(MenuGroup, null, h(MenuItem, {
                 onClick: command(callbacks.close), 'data-action': 'close',
             }, strings.closeLivePreview)),
         ));
@@ -294,14 +298,18 @@ export function createPreviewControls(panel, strings, callbacks) {
 
     function Controls() {
         const {
-            inPage, inPip, mode, modeLabel, movable, busy, canRefresh, hasPreview, canPip,
+            inPage, inPip, mode, modeLabel, movable, drawer, busy, canRefresh, hasPreview, canPip,
         } = state;
+        // An expanded drawer uses the window header but still collapses to a drawer.
+        const pointUp = drawer || state.dock === 'drawer' ? !state.collapsed : state.collapsed;
+        const moveHelp = drawer ? strings.moveDrawer : strings.moveCollapsed;
         return h(SlotFillProvider, null,
-            createPortal(movable && inPage && h(Button, {
+            !drawer && createPortal(state.collapsed ? h('span', { 'aria-hidden': true }, icons.move) : movable && inPage && h(Button, {
                 className: 'mtflpp-icon mtflpp-move', size: 'compact', icon: icons.move, label: strings.move, showTooltip: true, tooltipPosition: 'bottom',
                 'data-action': 'move',
             }), moveContainer),
-            createPortal(h(Button, {
+            drawer && busy && !state.collapsed && createPortal(h(Spinner), refreshContainer),
+            !drawer && createPortal(!state.collapsed && h(Button, {
                 className: 'mtflpp-icon', size: 'compact', icon: busy ? h(Spinner) : icons.refresh,
                 label: strings.refresh, showTooltip: true,
                 // Loading must not move focus from Refresh to the panel's fallback action.
@@ -311,14 +319,17 @@ export function createPreviewControls(panel, strings, callbacks) {
                 className: 'mtflpp-pip-button', icon: icons.pip, label: strings.popOutHelp, 'aria-label': strings.popOut,
                 description: strings.popOutHelp, showTooltip: true, onClick: callbacks.popOut, 'data-action': 'pop-out',
             })), pipContainer),
-            actionsMenu(),
-            !inPip && h(Button, {
+            !state.collapsed && actionsMenu(),
+            !inPip && !state.collapsed && h(Button, {
                 className: 'mtflpp-icon mtflpp-mode', size: 'compact', icon: icons[mode], label: modeLabel, showTooltip: true,
                 onClick: callbacks.mode, 'data-action': 'mode',
             }),
-            !inPip && h(Button, {
-                className: 'mtflpp-icon', size: 'compact', icon: icons.close, label: strings.close, showTooltip: true,
-                onClick: callbacks.close, 'data-action': 'close',
+            inPage && h(Button, {
+                className: 'mtflpp-icon mtflpp-collapse', size: 'compact', showTooltip: true,
+                icon: pointUp ? icons.chevronUp : icons.chevron,
+                label: state.collapsed ? strings.showSheet : strings.collapseSheet,
+                description: !state.sheet && (state.collapsed || drawer) ? moveHelp : undefined,
+                'aria-expanded': !state.collapsed, 'data-action': 'sheet', onClick: callbacks.sheet,
             }),
             createPortal(deviceToolbar(), devicesContainer),
             createPortal(zoomControl(), zoomContainer),

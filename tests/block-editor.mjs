@@ -1013,7 +1013,7 @@ test('the block entry adds a separate action to the native View menu', async () 
     const entry = await sourceForVm(new URL('../src/block-editor.js', import.meta.url));
     const PreviewMenuItem = () => {};
     const calls = [];
-    const preview = { openFromLauncher: () => calls.push('open') };
+    const preview = { openFromLauncher: (focus) => calls.push(focus ? 'focus preview' : 'open') };
     const fallbackMedia = { matches: false };
     let menu, options, openOnFrame, viewHidden = false;
     const view = { focus(settings) {
@@ -1064,8 +1064,10 @@ test('the block entry adds a separate action to the native View menu', async () 
     assert.equal(action.props.icon, null, 'Suppress the default plugin icon.');
     assert.equal(action.props.info, 'See unsaved changes in a floating window.');
     assert.equal(action.text, 'Show live preview');
-    action.props.onClick();
+    action.props.onClick({ detail: 1 });
     assert.deepEqual(calls, [], 'Wait for the native menu to finish before focusing the preview.');
+    openOnFrame();
+    action.props.onClick({ detail: 0 });
     openOnFrame();
     assert.equal(options.nativeLauncher.fallbackMedia, fallbackMedia);
     options.nativeLauncher.focus();
@@ -1074,5 +1076,5 @@ test('the block entry adds a separate action to the native View menu', async () 
     document.activeElement = null;
     options.nativeLauncher.focus();
     assert.equal(document.activeElement, editingArea);
-    assert.deepEqual(calls, ['open', 'focus View', 'focus editing area']);
+    assert.deepEqual(calls, ['open', 'focus preview', 'focus View', 'focus editing area']);
 });

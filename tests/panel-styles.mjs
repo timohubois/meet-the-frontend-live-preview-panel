@@ -127,6 +127,18 @@ function browserTests({ core, panel, strings }) {
                 || getComputedStyle(shell.querySelector('.mtflpp-header')).borderBottomColor !== 'rgb(120, 120, 120)') {
                 throw new Error('Follow WordPress surface tokens when provided.');
             }
+            for (const mode of ['mtflpp-docked', 'mtflpp-sheet', 'mtflpp-collapsed']) {
+                shell.classList.add(mode);
+                const shadow = actual.boxShadow;
+                const radius = actual.borderRadius;
+                const outline = getComputedStyle(shell, '::before');
+                const edges = [outline.borderTopWidth, outline.borderRightWidth, outline.borderBottomWidth, outline.borderLeftWidth];
+                shell.classList.remove(mode);
+                if (shadow !== 'none' || edges.join(' ') !== '1px 1px 0px 1px') {
+                    throw new Error(`${mode} should leave the editor divider uncovered: ${edges}`);
+                }
+                if (radius !== '8px 8px 0px 0px') throw new Error(`${mode} should round only the top with the WordPress token: ${radius}`);
+            }
             results.push({ name });
         } catch (error) { results.push({ name, error: error.message }); }
         finally { shell.removeAttribute('style'); surface.remove(); }
