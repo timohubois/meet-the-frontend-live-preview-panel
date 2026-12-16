@@ -5,7 +5,8 @@ import { browserBundle, testInChromium, withChromiumInput, withChromiumPage } fr
 import { panelStrings } from './helpers/panel-strings.mjs';
 
 async function withDrawer(t, shell, run, entry = 'block-editor') {
-    const bundle = await browserBundle(t, new URL('../src/panel/window.js', import.meta.url), 'preview');
+    const bundleUrl = await browserBundle(t, new URL('../src/panel/window.js', import.meta.url), 'preview');
+    const bundle = await readFile(new URL(bundleUrl), 'utf8');
     const css = await Promise.all(['../node_modules/@wordpress/components/build-style/style.css', `../build/${entry}.css`]
         .map((path) => readFile(new URL(path, import.meta.url), 'utf8')));
     const html = `<!doctype html><style>${css.join('\n')}
@@ -19,14 +20,15 @@ async function withDrawer(t, shell, run, entry = 'block-editor') {
         <footer class="mtflpp-devicebar"><div class="mtflpp-device-controls"></div><span class="mtflpp-dimensions"><span class="mtflpp-dimensions-text"></span></span>
         <div class="mtflpp-fit-control"></div></footer><div class="mtflpp-resize-control"><button class="mtflpp-resize" aria-label="Resize preview" aria-describedby="mtflpp-resize-help"></button>
         <span class="mtflpp-resize-help" id="mtflpp-resize-help" role="tooltip">Resize the window.</span></div>
-        <span class="mtflpp-sr-only" role="status"></span></section>
-        <script src="${bundle}"></script>`;
+        <span class="mtflpp-sr-only" role="status"></span></section>`;
     await withChromiumPage(html, ({ url, args }) => withChromiumInput(t, url, args, async ({ send, evaluate }) => {
         await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-        // Chromium can attach to the initial about:blank document, which is already complete.
-        const ready = 'typeof window.preview?.createPreviewPanel === "function"';
+        // The initial about:blank document can also be complete. Wait for the fixture itself.
+        const ready = `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`;
         for (let i = 0; i < 500 && !(await evaluate(ready)); i++) await delay(10);
-        assert.equal(await evaluate(ready), true, 'The drawer fixture must load the preview bundle.');
+        assert.equal(await evaluate(ready), true, 'Chromium must load the drawer fixture.');
+        // Execute synchronously through the driver so bundle errors fail at their source.
+        await evaluate(bundle);
         await evaluate(`(() => {
             window.panel = document.getElementById('mtflpp-panel');
             window.updates = 0;
